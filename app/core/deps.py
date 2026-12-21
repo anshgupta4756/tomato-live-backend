@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import jwt
 from fastapi import Depends, Header
 from sqlalchemy import select
@@ -18,7 +20,7 @@ async def get_current_user(
     token = authorization[7:].strip()
     try:
         payload = decode_access_token(token)
-        user_id = payload["sub"]
+        user_id = UUID(payload["sub"])
     except (jwt.PyJWTError, KeyError, TypeError, ValueError):
         raise AppError(401, "UNAUTHENTICATED", "Authentication required") from None
     result = await db.execute(select(User).where(User.id == user_id))

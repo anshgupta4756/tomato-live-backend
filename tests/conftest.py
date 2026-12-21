@@ -6,20 +6,24 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config import normalize_database_url
 from app.core.security import create_access_token
 from app.db.base import Base
-from app.main import app
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 if not TEST_DATABASE_URL:
     raise RuntimeError("TEST_DATABASE_URL must be set and name must contain 'test'")
-TEST_DATABASE_URL = normalize_database_url(TEST_DATABASE_URL)
+
 if "test" not in (urlparse(TEST_DATABASE_URL).path.lower()):
     raise RuntimeError("TEST_DATABASE_URL database name must contain 'test'")
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
-test_engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True)
+TEST_DATABASE_URL = normalize_database_url(TEST_DATABASE_URL)
+from app.main import app  # noqa: E402
+
+test_engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True, poolclass=NullPool)
 TestSessionLocal = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
 
 

@@ -1,11 +1,14 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.config import get_settings
 from app.core.errors import (
     AppError,
     app_error_handler,
@@ -13,10 +16,40 @@ from app.core.errors import (
     http_error_handler,
     validation_error_handler,
 )
+from app.core.security import hash_password
+from app.db.session import AsyncSessionLocal
+from app.models.user import User
+from app.routers.auth import router as auth_router
+from app.routers.eval import router as eval_router
 
 logger = logging.getLogger("uvicorn.error")
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    del app
+    await seed_admin()
+    yield
+
+
+async def seed_admin() -> None:
+    settings = get_settings()
+    if settings.ADMIN_EMAIL and settings.ADMIN_PASSWORD:
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(select(User).where(User.email == settings.ADMIN_EMAIL))
+            if result.scalar_one_or_none() is None:
+                db.add(
+                    User(
+                        role="admin",
+                        email=settings.ADMIN_EMAIL,
+                        password_hash=hash_password(settings.ADMIN_PASSWORD),
+                        display_name="Administrator",
+                    )
+                )
+                await db.commit()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Tomato Live API",
     openapi_tags=[
         {"name": "auth", "description": "Authentication"},
@@ -36,6 +69,29 @@ app.add_middleware(
 app.add_exception_handler(AppError, app_error_handler)
 app.add_exception_handler(RequestValidationError, validation_error_handler)
 app.add_exception_handler(StarletteHTTPException, http_error_handler)
+app.include_router(auth_router)
+app.include_router(eval_router)
+
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+
+    schema = get_openapi(
+        title=app.title,
+        version="1.0.0",
+        routes=app.routes,
+        tags=app.openapi_tags,
+    )
+    schema["components"]["securitySchemes"] = {
+        "BearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+    }
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = custom_openapi
 
 
 @app.exception_handler(Exception)
