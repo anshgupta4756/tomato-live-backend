@@ -4,6 +4,7 @@ from urllib.parse import urlparse
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -20,6 +21,15 @@ if "test" not in (urlparse(TEST_DATABASE_URL).path.lower()):
     raise RuntimeError("TEST_DATABASE_URL database name must contain 'test'")
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+TEST_REDIS_URL = os.getenv("TEST_REDIS_URL")
+if not TEST_REDIS_URL:
+    raise RuntimeError("TEST_REDIS_URL must point at an isolated test Redis database")
+redis_url = urlparse(TEST_REDIS_URL)
+redis_database = redis_url.path.strip("/").lower()
+if not ("test" in redis_database or redis_database.isdigit() and int(redis_database) >= 10):
+    raise RuntimeError("TEST_REDIS_URL must use a test-named database or Redis database >= 10")
+os.environ["REDIS_URL"] = TEST_REDIS_URL
+
 TEST_DATABASE_URL = normalize_database_url(TEST_DATABASE_URL)
 from app.main import app  # noqa: E402
 
@@ -32,6 +42,19 @@ async def create_schema() -> AsyncGenerator[None, None]:
     async with test_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield
+
+
+@pytest.fixture(autouse=True)
+async def flush_test_redis() -> AsyncGenerator[None, None]:
+    from app.services.locations import close_redis_client
+
+    await close_redis_client()
+    client = Redis.from_url(TEST_REDIS_URL, decode_responses=True)
+    await client.flushdb()
+    yield
+    await close_redis_client()
+    await client.flushdb()
+    await client.aclose()
 
 
 @pytest.fixture(autouse=True)
