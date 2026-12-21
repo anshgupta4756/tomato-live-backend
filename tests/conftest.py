@@ -27,15 +27,11 @@ test_engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True, poolcla
 TestSessionLocal = async_sessionmaker(test_engine, expire_on_commit=False, class_=AsyncSession)
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(autouse=True)
 async def create_schema() -> AsyncGenerator[None, None]:
     async with test_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield
-    from app.db.session import engine as app_engine
-
-    await app_engine.dispose()
-    await test_engine.dispose()
 
 
 @pytest.fixture(autouse=True)
