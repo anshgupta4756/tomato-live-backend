@@ -22,6 +22,7 @@ from app.models.user import User
 from app.routers.auth import router as auth_router
 from app.routers.eval import router as eval_router
 from app.routers.orders import router as orders_router
+from app.routers.payments import router as payments_router
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -73,6 +74,7 @@ app.add_exception_handler(StarletteHTTPException, http_error_handler)
 app.include_router(auth_router)
 app.include_router(eval_router)
 app.include_router(orders_router)
+app.include_router(payments_router)
 
 
 def custom_openapi():

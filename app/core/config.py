@@ -34,7 +34,10 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     ENABLE_EVAL_HOOKS: bool = False
-    PAYMENT_WEBHOOK_SECRET: str = "whsec_aiopen_r2_test"
+    PAYMENT_WEBHOOK_SECRET: str | None = None
+    WEBHOOK_TOLERANCE_SECONDS: int = 300
+    LOCATION_OFFLINE_SECONDS: int = 60
+    SWEEP_INTERVAL_SECONDS: int = 15
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None
@@ -43,6 +46,8 @@ class Settings(BaseSettings):
     def validate_environment(self) -> "Settings":
         if self.APP_ENV == "prod" and self.JWT_SECRET == "dev-only-secret-change-me":
             raise ValueError("JWT_SECRET is required in prod")
+        if self.APP_ENV == "prod" and not self.PAYMENT_WEBHOOK_SECRET:
+            raise ValueError("PAYMENT_WEBHOOK_SECRET is required in prod")
         self.DATABASE_URL = normalize_database_url(self.DATABASE_URL)
         return self
 
