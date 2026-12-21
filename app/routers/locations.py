@@ -30,6 +30,7 @@ async def update_location(
     except (jwt.PyJWTError, KeyError, TypeError, ValueError):
         raise AppError(401, "UNAUTHENTICATED", "Authentication required") from None
 
+    # Checking signed role and subject claims prevents rider spoofing without a DB lookup per ping.
     role = claims.get("role")
     if role not in {"rider", "admin"}:
         raise AppError(403, "FORBIDDEN", "Forbidden")

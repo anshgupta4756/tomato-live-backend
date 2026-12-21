@@ -83,6 +83,7 @@ async def nearest_online_riders(
     rider_ids = [str(member) for member, _ in matches]
     last_seen_values = await client.zmscore(LASTSEEN_KEY, rider_ids)
     cutoff = current_timestamp(now) - get_settings().LOCATION_OFFLINE_SECONDS
+    # Read-path filtering keeps stale riders offline even when the sweeper is delayed.
     online: list[tuple[str, float]] = []
     for (rider_id, distance), last_seen in zip(matches, last_seen_values, strict=True):
         if last_seen is not None and float(last_seen) >= cutoff:

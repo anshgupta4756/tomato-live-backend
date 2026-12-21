@@ -45,10 +45,17 @@ erDiagram
         uuid rider_id FK
         string status
         string payment_status
+        timestamptz paid_at
         jsonb items
         numeric total
         text idempotency_key
         text request_hash
+    }
+    WEBHOOK_EVENTS {
+        text id PK
+        text type
+        uuid order_id
+        timestamptz received_at
     }
     ORDER_EVENTS {
         bigint id PK
@@ -82,6 +89,66 @@ Order creation normalises the request, computes a SHA-256 canonical JSON hash, a
 with `ON CONFLICT (customer_id, idempotency_key) DO NOTHING`. A winner creates the initial
 audit event in the same transaction. A loser compares the stored hash and either replays the
 order or returns `IDEMPOTENCY_KEY_REUSED`.
+
+## Payment webhook flow
+
+```mermaid
+sequenceDiagram
+    participant Provider as Payment provider
+    participant API as FastAPI webhook
+    participant DB as PostgreSQL
+    Provider->>API: POST raw bytes + X-Signature
+    API->>API: Verify HMAC over timestamp and exact raw body
+    API->>API: Reject stale timestamp, then parse JSON
+    alt Unsupported event type
+        API-->>Provider: 200 ignored
+    else payment.succeeded
+        API->>DB: BEGIN; INSERT webhook_events ON CONFLICT DO NOTHING
+        alt Event id already recorded
+            API->>DB: ROLLBACK
+            API-->>Provider: 200 duplicate
+        else New event
+            API->>DB: Read order and compare amount
+            alt Order missing or amount mismatch
+                API->>DB: ROLLBACK
+                API-->>Provider: 404 or 422 error
+            else Valid order and amount
+                API->>DB: Conditional PENDING/PLACED to PAID UPDATE
+                API->>DB: COMMIT
+                API-->>Provider: 200 processed or ignored
+            end
+        end
+    end
+```
+
+`webhook_events.id` is the provider event id and its primary key arbitrates retries and
+parallel deliveries. The insert and conditional order update share one transaction: unknown
+orders and amount mismatches roll back the event insert, so a later valid retry is possible.
+
+## Rider location storage and offline detection
+
+Redis stores location state in two keys:
+
+- `riders:geo`: GEO set; each member is a rider UUID and its coordinate.
+- `riders:lastseen`: sorted set; each member is a rider UUID and its last ping's Unix time.
+
+Location writes execute `GEOADD` and `ZADD` in one pipelined transaction round trip and do not
+write to PostgreSQL. Nearest-rider reads use `GEOSEARCH ... BYRADIUS ... ASC COUNT`, then
+`ZMSCORE` to discard any result whose last-seen time is older than the configured offline
+window. The periodic sweeper independently scans stale scores and atomically rechecks them
+before removing stale riders from both keys, so a concurrent fresh ping is not deleted. The
+read-path filter means offline riders are excluded even before a sweep runs.
+
+### How location writes scale
+
+**Assumption (back-of-envelope):** 5,000 active riders pinging every 5 seconds is about
+1,000 writes per second. Each ping is one pipelined Redis round trip containing two
+O(log N) commands (`GEOADD` and `ZADD`) and zero PostgreSQL writes. A single Redis instance
+handles tens of thousands of operations per second, so this write rate fits comfortably in
+that rough capacity estimate.
+
+The trade-off is that Redis location data is disposable and can be lost on restart. Riders
+already resend their position every 5 seconds, so the keys rebuild as the next pings arrive.
 
 ## Error format
 

@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 import shlex
 import time
 import uuid
@@ -27,7 +28,7 @@ def main() -> None:
         hashlib.sha256,
     ).hexdigest()
     command = [
-        "curl",
+        "curl.exe" if os.name == "nt" else "curl",
         "-X",
         "POST",
         "http://localhost:8000/api/payments/webhook",
@@ -38,7 +39,10 @@ def main() -> None:
         "--data-binary",
         raw_body,
     ]
-    print(" ".join(shlex.quote(part) for part in command))
+    if os.name == "nt":
+        print(" ".join("'" + part.replace("'", "''") + "'" for part in command))
+    else:
+        print(" ".join(shlex.quote(part) for part in command))
 
 
 if __name__ == "__main__":

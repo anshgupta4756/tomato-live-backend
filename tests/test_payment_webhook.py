@@ -149,6 +149,10 @@ async def test_retries_and_concurrent_same_event_are_idempotent(client, db_sessi
     statuses = [response.json()["status"] for response in responses]
     assert statuses.count("processed") == 1
     assert statuses.count("duplicate") == 19
+    parallel_count = await db_session.scalar(
+        select(func.count(WebhookEvent.id)).where(WebhookEvent.id == "evt_parallel")
+    )
+    assert parallel_count == 1
 
 
 async def test_different_events_racing_one_order(client, db_session):
@@ -172,12 +176,13 @@ async def test_amount_unknown_order_ignored_and_raw_body(client, db_session):
     ).encode()
     assert (await send_event(client, body)).json() == {"status": "processed"}
 
+    pending_order, _ = await create_order(client, db_session)
     mismatch_id = f"evt_{uuid4()}"
-    mismatch = event_body(order.id, event_id=mismatch_id, amount=99)
+    mismatch = event_body(pending_order.id, event_id=mismatch_id, amount=99)
     response = await send_event(client, mismatch)
     assert response.status_code == 422
-    await db_session.refresh(order)
-    assert order.payment_status == "PAID"
+    await db_session.refresh(pending_order)
+    assert pending_order.payment_status == "PENDING"
     assert await db_session.get(WebhookEvent, mismatch_id) is None
 
     unknown_id = f"evt_{uuid4()}"

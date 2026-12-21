@@ -134,10 +134,12 @@ async def payment_webhook(
     if parsed_signature is None or not secret:
         raise AppError(401, "INVALID_SIGNATURE", "Invalid webhook signature")
     timestamp, signatures = parsed_signature
+    # The provider signs these exact bytes; parsing first could hide payload tampering.
     signed_content = str(timestamp).encode("ascii") + b"." + raw_body
     expected = hmac.new(secret.encode("utf-8"), signed_content, hashlib.sha256).hexdigest()
     if not any(hmac.compare_digest(expected, candidate.lower()) for candidate in signatures):
         raise AppError(401, "INVALID_SIGNATURE", "Invalid webhook signature")
+    # Timestamp tolerance limits replay of a previously captured valid request.
     if abs(int(time.time()) - timestamp) > get_settings().WEBHOOK_TOLERANCE_SECONDS:
         raise AppError(400, "STALE_WEBHOOK", "Webhook timestamp is outside the allowed tolerance")
 
