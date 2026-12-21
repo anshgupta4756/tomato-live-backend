@@ -32,6 +32,9 @@ async def create_schema() -> AsyncGenerator[None, None]:
     async with test_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     yield
+    from app.db.session import engine as app_engine
+
+    await app_engine.dispose()
     await test_engine.dispose()
 
 

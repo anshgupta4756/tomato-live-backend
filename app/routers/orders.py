@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Response
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.models.order import Order, OrderEvent
 from app.models.user import User
 from app.services.order_serializer import serialize_order
+from app.services.order_state import is_actor_allowed
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -195,6 +196,128 @@ async def create_order(
     await db.commit()
     await db.refresh(order)
     return serialize_order(order)
+
+
+@router.post("/{order_id}/status")
+async def change_order_status(
+    order_id: str,
+    body: dict,
+    user: User = Depends(get_current_user),  # noqa: B008
+    db: AsyncSession = Depends(get_db),  # noqa: B008
+) -> dict:
+    try:
+        parsed_id = UUID(order_id)
+    except (TypeError, ValueError, AttributeError):
+        raise AppError(404, "ORDER_NOT_FOUND", "Order not found") from None
+
+    order = await db.get(Order, parsed_id)
+    if order is None:
+        raise AppError(404, "ORDER_NOT_FOUND", "Order not found")
+
+    requested = body.get("status")
+    if not isinstance(requested, str) or requested.upper() not in (
+        "PLACED",
+        "ACCEPTED",
+        "READY",
+        "PICKED_UP",
+        "DELIVERED",
+        "CANCELLED",
+    ):
+        raise AppError(
+            422,
+            "VALIDATION_ERROR",
+            "Request validation failed",
+            [{"field": "status", "message": "Unknown order status"}],
+        )
+    requested = requested.upper()
+
+    owns_order = (
+        (user.role == "restaurant" and order.restaurant_id == user.id)
+        or (user.role == "customer" and order.customer_id == user.id)
+    )
+    is_assigned_rider = (
+        user.role == "rider"
+        and order.rider_id is not None
+        and order.rider_id == user.id
+    )
+    if user.role not in {"admin", "restaurant", "rider", "customer"}:
+        raise AppError(403, "FORBIDDEN", "Forbidden")
+    if user.role == "restaurant" and not owns_order:
+        raise AppError(403, "FORBIDDEN", "Forbidden")
+    if user.role == "customer" and not owns_order:
+        raise AppError(403, "FORBIDDEN", "Forbidden")
+    if user.role == "rider" and not is_assigned_rider:
+        raise AppError(403, "FORBIDDEN", "Forbidden")
+
+    if (
+        order.status == "PLACED"
+        and requested == "ACCEPTED"
+        and order.payment_status != "PAID"
+        and (
+            user.role == "admin"
+            or (user.role == "restaurant" and owns_order)
+        )
+    ):
+        raise AppError(409, "PAYMENT_REQUIRED", "Payment is required before acceptance")
+
+    allowed = is_actor_allowed(
+        order.status,
+        requested,
+        user.role,
+        owns_order=owns_order,
+        is_assigned_rider=is_assigned_rider,
+        payment_status=order.payment_status,
+    )
+    if not allowed:
+        raise AppError(
+            409,
+            "ILLEGAL_TRANSITION",
+            f"Illegal transition from {order.status} to {requested}",
+        )
+
+    timestamp_column = {
+        "ACCEPTED": "accepted_at",
+        "READY": "ready_at",
+        "PICKED_UP": "picked_up_at",
+        "DELIVERED": "delivered_at",
+        "CANCELLED": "cancelled_at",
+    }.get(requested)
+    values = {"status": requested, "updated_at": func.now()}
+    if timestamp_column is not None:
+        values[timestamp_column] = func.now()
+
+    # The compare-and-set prevents simultaneous transitions from both succeeding.
+    statement = (
+        update(Order)
+        .where(Order.id == parsed_id, Order.status == order.status)
+        .values(**values)
+        .returning(Order)
+    )
+    result = await db.execute(statement)
+    updated = result.scalar_one_or_none()
+    if updated is None:
+        await db.rollback()
+        current = await db.get(Order, parsed_id)
+        if current is None:
+            raise AppError(404, "ORDER_NOT_FOUND", "Order not found")
+        raise AppError(
+            409,
+            "ILLEGAL_TRANSITION",
+            f"Illegal transition from {current.status} to {requested}",
+        )
+
+    db.add(
+        OrderEvent(
+            order_id=updated.id,
+            from_status=order.status,
+            to_status=requested,
+            actor_id=user.id,
+            actor_role=user.role,
+        )
+    )
+    await db.commit()
+    await db.refresh(updated)
+    return serialize_order(updated)
 
 
 @router.get("/{order_id}")
