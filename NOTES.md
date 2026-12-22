@@ -10,10 +10,11 @@
 - Pre-phase-4 fix: reduced dispatch worker database round trips, balanced exact-distance offers, and added a bounded app DB pool.
 - Phase 4A: SSE live tracking, Redis rider-location snapshots, bounded event broker, and ETA.
 - Phase 4B: grounded `/api/support/ask` responses backed by order-status and rider-location tools.
+- Phase 4C: admin-only delay classification with evidence from current order and rider-location state.
 
 ## Next
 
-- Operations delay classification remains next.
+- No remaining Phase 4 scope from this prompt.
 
 ## Decisions
 
@@ -26,3 +27,4 @@
 - Tracking uses a single-instance in-memory broker; location events may be coalesced, but state transitions are retained.
 - ETA uses haversine distance with a configurable 20 km/h average speed.
 - Support uses deterministic tool results because no provider, model, or canonical tool names are specified.
+- Delay classification reports an observed stage and evidence, not SLA lateness, because no promised delivery time is stored.

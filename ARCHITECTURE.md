@@ -184,6 +184,13 @@ The brief does not specify an AI provider, model, or canonical tool names. This 
 uses deterministic tool-backed answers and names the tools `get_order_status` and
 `get_rider_location`; it makes no external model request.
 
+Ops can request a delay classification through the same endpoint with a question such as
+`"Classify the delay reason for ops"`; only admins may use this intent. The
+`classify_delay_reason` tool labels the current observed stage (for example, waiting for rider
+assignment or no fresh rider location) and returns the supporting order/location facts. Because
+the data model has no promised-delivery timestamp, `late_confirmed` remains false; the result is
+a stage to investigate, not a claim that an SLA was missed.
+
 ## Error format
 
 Every HTTP error uses:

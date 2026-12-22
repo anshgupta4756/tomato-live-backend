@@ -83,7 +83,10 @@ async def test_late_answer_does_not_invent_deadline_or_delay(client, db_session)
     assert body["rider_location"] is None
     assert body["eta_seconds"] is None
     assert "can't confirm whether it is late" in body["answer"]
-    assert [tool["name"] for tool in body["tool_calls"]] == ["get_order_status"]
+    assert [tool["name"] for tool in body["tool_calls"]] == [
+        "get_order_status",
+        "classify_delay_reason",
+    ]
 
 
 async def test_support_unknown_malformed_and_forbidden_orders(client, db_session):
@@ -119,3 +122,64 @@ async def test_support_rejects_unrecognized_question(client, db_session):
     )
     assert response.status_code == 422
     assert response.json()["error"]["details"][0]["field"] == "question"
+
+
+async def test_ops_classify_delay_uses_order_evidence_and_requires_admin(
+    client, db_session
+):
+    order, customer, _ = await create_support_order(
+        db_session, status="READY", assigned=False
+    )
+    admin = User(role="admin", display_name="Support admin")
+    db_session.add(admin)
+    await db_session.commit()
+
+    classified = await client.post(
+        "/api/support/ask",
+        headers=auth_headers(admin),
+        json={
+            "order_id": str(order.id),
+            "question": "Classify the delay reason for ops",
+        },
+    )
+    denied = await client.post(
+        "/api/support/ask",
+        headers=auth_headers(customer),
+        json={
+            "order_id": str(order.id),
+            "question": "Classify the delay reason for ops",
+        },
+    )
+
+    assert classified.status_code == 200
+    body = classified.json()
+    assert body["delay_classification"] == {
+        "reason_code": "awaiting_rider_assignment",
+        "label": "Awaiting rider assignment",
+        "evidence": ["order.status=READY", "order.rider_id is null"],
+        "late_confirmed": False,
+    }
+    assert body["status"] == "READY"
+    assert body["tool_calls"][-1]["name"] == "classify_delay_reason"
+    assert denied.status_code == 403
+
+
+async def test_delay_classifier_uses_fresh_location_state(client, db_session):
+    order, customer, _ = await create_support_order(db_session, assigned=True)
+    unavailable = await client.post(
+        "/api/support/ask",
+        headers=auth_headers(customer),
+        json={"order_id": str(order.id), "question": "Why is it late?"},
+    )
+    await record_ping(str(order.rider_id), 0, 0.005)
+    available = await client.post(
+        "/api/support/ask",
+        headers=auth_headers(customer),
+        json={"order_id": str(order.id), "question": "Why is it late?"},
+    )
+
+    assert unavailable.json()["delay_classification"]["reason_code"] == (
+        "rider_location_unavailable"
+    )
+    assert available.json()["delay_classification"]["reason_code"] == "rider_to_restaurant"
+    assert available.json()["delay_classification"]["late_confirmed"] is False

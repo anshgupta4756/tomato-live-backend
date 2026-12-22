@@ -10,13 +10,19 @@ from app.db.session import get_db
 from app.models.order import Order
 from app.models.user import User
 from app.services.eta import compute_eta
-from app.services.support import get_order_status_tool, get_rider_location_tool
+from app.services.support import (
+    classify_delay_reason_tool,
+    get_order_status_tool,
+    get_rider_location_tool,
+)
 
 router = APIRouter(prefix="/api/support", tags=["support"])
 
 
 def _question_intent(question: str) -> str:
     normalized = question.casefold()
+    if "classify" in normalized or "delay reason" in normalized:
+        return "classify"
     if "where" in normalized or "location" in normalized or "track" in normalized:
         return "where"
     if "late" in normalized or "delay" in normalized or "why" in normalized:
@@ -50,7 +56,11 @@ async def ask_support(
             "Request validation failed",
             [{"field": "question", "message": "Question must be a non-empty string"}],
         )
-    intent = _question_intent(question)
+    intent = (
+        "classify"
+        if body.get("intent") == "classify_delay"
+        else _question_intent(question)
+    )
     try:
         order_id = UUID(str(order_id_text))
     except (TypeError, ValueError, AttributeError):
@@ -64,9 +74,13 @@ async def ask_support(
     order = await get_order_status_tool(db, order_id)
     if order is None:
         raise AppError(404, "ORDER_NOT_FOUND", "Order not found")
-    if user.role != "admin" and not (
-        user.role == "customer" and user.id == order.customer_id
-    ):
+    if intent == "classify":
+        allowed = user.role == "admin"
+    else:
+        allowed = user.role == "admin" or (
+            user.role == "customer" and user.id == order.customer_id
+        )
+    if not allowed:
         raise AppError(403, "FORBIDDEN", "Forbidden")
 
     tool_calls = [{"name": "get_order_status", "arguments": {"order_id": str(order.id)}}]
@@ -95,6 +109,22 @@ async def ask_support(
         _order_position(order),
         get_settings().AVG_SPEED_KMPH,
     )["eta_seconds"]
+    delay_classification = None
+    if intent in {"late", "classify"}:
+        delay_classification = classify_delay_reason_tool(
+            order.status,
+            order.rider_id is not None,
+            rider_location,
+        )
+        tool_calls.append(
+            {
+                "name": "classify_delay_reason",
+                "arguments": {
+                    "order_id": str(order.id),
+                    "status": order.status,
+                },
+            }
+        )
 
     if intent == "where":
         if order.rider_id is None:
@@ -112,12 +142,18 @@ async def ask_support(
             if eta_seconds is not None:
                 answer += f" The current ETA is about {eta_seconds} seconds."
     else:
+        delay_label = (
+            delay_classification["label"]
+            if delay_classification is not None
+            else "Insufficient data"
+        )
         answer = (
-            f"Your order status is {order.status}. The available data does not include "
-            "a promised delivery time, so I can't confirm whether it is late."
+            f"Your order status is {order.status}. The current stage points to "
+            f"{delay_label.lower()} as a possible issue. The available data does not "
+            "include a promised delivery time, so I can't confirm whether it is late."
         )
 
-    return {
+    response = {
         "answer": answer,
         "order_id": str(order.id),
         "status": order.status,
@@ -125,3 +161,6 @@ async def ask_support(
         "eta_seconds": eta_seconds,
         "tool_calls": tool_calls,
     }
+    if delay_classification is not None:
+        response["delay_classification"] = delay_classification
+    return response
