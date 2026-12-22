@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timezone
 from typing import TypeAlias
 
-from redis.asyncio import Redis
+from redis.asyncio import BlockingConnectionPool, Redis
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
@@ -14,21 +14,33 @@ GEO_KEY = "riders:geo"
 LASTSEEN_KEY = "riders:lastseen"
 NowValue: TypeAlias = datetime | float | int | None
 
+_redis_pool: BlockingConnectionPool | None = None
 _redis_client: Redis | None = None
 
 
 def get_redis_client() -> Redis:
-    global _redis_client
+    global _redis_pool, _redis_client
     if _redis_client is None:
-        _redis_client = Redis.from_url(get_settings().REDIS_URL, decode_responses=True)
+        settings = get_settings()
+        # Cap Redis connections and block briefly on bursts to stay under the 50-connection limit.
+        _redis_pool = BlockingConnectionPool.from_url(
+            settings.REDIS_URL,
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
+            timeout=5,
+            decode_responses=True,
+        )
+        _redis_client = Redis(connection_pool=_redis_pool)
     return _redis_client
 
 
 async def close_redis_client() -> None:
-    global _redis_client
+    global _redis_pool, _redis_client
     if _redis_client is not None:
         await _redis_client.aclose()
         _redis_client = None
+    if _redis_pool is not None:
+        await _redis_pool.disconnect()
+        _redis_pool = None
 
 
 def current_timestamp(now: NowValue = None) -> float:

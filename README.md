@@ -42,6 +42,12 @@ python scripts/smoke_flow.py http://localhost:8000
 - Rider location ingestion and online location lookup using Redis, with 60-second offline detection.
 - PostgreSQL dispatch queue, atomic rider offers and acceptances, capacity guards, and worker recovery.
 
+## Pool configuration
+
+- `REDIS_MAX_CONNECTIONS` (default `30`): Redis `BlockingConnectionPool` size with a 5-second wait timeout.
+- `DB_POOL_SIZE` (default `10`): SQLAlchemy async engine pool size (`pool_pre_ping=True`).
+- `DB_MAX_OVERFLOW` (default `5`): SQLAlchemy async engine overflow connections.
+
 ## Test logins
 
 No fixed test logins are provided.

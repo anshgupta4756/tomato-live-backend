@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None
+    REDIS_MAX_CONNECTIONS: int = 30
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 5
     DISPATCH_RADIUS_M: int = 5000
     OFFER_TTL_SECONDS: int = 30
     DISPATCH_RETRY_SECONDS: int = 2
