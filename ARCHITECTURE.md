@@ -172,6 +172,18 @@ The broker is process-local and supports one deployable instance. Running multip
 requires a shared pub/sub service such as Redis pub/sub so subscribers connected to every instance
 receive status and location changes.
 
+## Grounded customer support
+
+`POST /api/support/ask` accepts an order UUID and a natural-language `question` from the order's
+customer (or an admin). The support service invokes `get_order_status` and, when a rider is
+assigned, `get_rider_location`; the answer and structured status/location fields come directly
+from those tool results. If the order has no promised delivery time, the answer says lateness
+cannot be confirmed rather than inventing a deadline or status.
+
+The brief does not specify an AI provider, model, or canonical tool names. This implementation
+uses deterministic tool-backed answers and names the tools `get_order_status` and
+`get_rider_location`; it makes no external model request.
+
 ## Error format
 
 Every HTTP error uses:

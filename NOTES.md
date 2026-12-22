@@ -9,10 +9,11 @@
 - Phase 3B: Dispatch race, lifecycle, recovery, capacity, and load-invariant tests; 30-rider/100-order stress test.
 - Pre-phase-4 fix: reduced dispatch worker database round trips, balanced exact-distance offers, and added a bounded app DB pool.
 - Phase 4A: SSE live tracking, Redis rider-location snapshots, bounded event broker, and ETA.
+- Phase 4B: grounded `/api/support/ask` responses backed by order-status and rider-location tools.
 
 ## Next
 
-- AI support and delay classification remain next.
+- Operations delay classification remains next.
 
 ## Decisions
 
@@ -24,3 +25,4 @@
 - Dispatch worker avoids repeated pending-offer reads on the normal path, balances exact-distance ties per order, and lets unique inserts arbitrate concurrent pending offers.
 - Tracking uses a single-instance in-memory broker; location events may be coalesced, but state transitions are retained.
 - ETA uses haversine distance with a configurable 20 km/h average speed.
+- Support uses deterministic tool results because no provider, model, or canonical tool names are specified.
