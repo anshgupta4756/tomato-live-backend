@@ -3,6 +3,7 @@
 Revision ID: 20261222_0001
 Revises:
 """
+
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 

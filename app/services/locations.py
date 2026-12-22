@@ -68,26 +68,32 @@ async def nearest_online_riders(
     if limit <= 0:
         return []
     client = get_redis_client()
-    matches = await client.geosearch(
-        GEO_KEY,
-        longitude=lng,
-        latitude=lat,
-        radius=radius_m,
-        unit="m",
-        withdist=True,
-        sort="ASC",
-        count=limit,
-    )
-    if not matches:
-        return []
-    rider_ids = [str(member) for member, _ in matches]
-    last_seen_values = await client.zmscore(LASTSEEN_KEY, rider_ids)
     cutoff = current_timestamp(now) - get_settings().LOCATION_OFFLINE_SECONDS
-    # Read-path filtering keeps stale riders offline even when the sweeper is delayed.
-    online: list[tuple[str, float]] = []
-    for (rider_id, distance), last_seen in zip(matches, last_seen_values, strict=True):
-        if last_seen is not None and float(last_seen) >= cutoff:
-            online.append((str(rider_id), float(distance)))
+    # Grow candidate windows so stale Redis entries do not consume the result limit
+    # before enough genuinely online riders have been counted.
+    for window in (50, 100, 200, 400):
+        matches = await client.geosearch(
+            GEO_KEY,
+            longitude=lng,
+            latitude=lat,
+            radius=radius_m,
+            unit="m",
+            withdist=True,
+            sort="ASC",
+            count=window,
+        )
+        if not matches:
+            return []
+        rider_ids = [str(member) for member, _ in matches]
+        last_seen_values = await client.zmscore(LASTSEEN_KEY, rider_ids)
+        online: list[tuple[str, float]] = []
+        for (rider_id, distance), last_seen in zip(matches, last_seen_values, strict=True):
+            if last_seen is not None and float(last_seen) >= cutoff:
+                online.append((str(rider_id), float(distance)))
+        if len(online) >= limit:
+            return online[:limit]
+        if len(matches) < window:
+            return online[:limit]
     return online[:limit]
 
 

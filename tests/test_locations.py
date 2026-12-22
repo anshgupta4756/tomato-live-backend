@@ -26,6 +26,36 @@ async def test_ping_updates_position_and_last_seen():
     assert await client.zscore(locations.LASTSEEN_KEY, rider_id) == 1005
 
 
+async def test_growing_window_finds_three_online_after_sixty_stale_riders():
+    for index in range(60):
+        await locations.record_ping(
+            f"stale-{index}",
+            0,
+            0.001 * (index + 1),
+            now=1000,
+        )
+    for index in range(3):
+        await locations.record_ping(
+            f"online-{index}",
+            0,
+            0.01 * (index + 1),
+            now=2000,
+        )
+
+    matches = await locations.nearest_online_riders(
+        0,
+        0,
+        5000,
+        3,
+        now=2000,
+    )
+    assert {rider_id for rider_id, _ in matches} == {
+        "online-0",
+        "online-1",
+        "online-2",
+    }
+
+
 async def test_nearest_online_radius_distance_and_limit():
     origin = str(uuid4())
     close = str(uuid4())

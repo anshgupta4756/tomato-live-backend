@@ -164,3 +164,56 @@ Every HTTP error uses:
 - Status transitions use `UPDATE ... WHERE id = ? AND status = ? RETURNING`.
 - Times use timezone-aware UTC and money uses `NUMERIC(12,2)`.
 - The test database uses PostgreSQL, never SQLite.
+
+## Dispatch
+
+```mermaid
+sequenceDiagram
+    participant Restaurant
+    participant API
+    participant DB as PostgreSQL
+    participant Worker
+    participant Rider
+
+    Restaurant->>API: POST status READY
+    API->>DB: Atomic order status UPDATE
+    API->>DB: INSERT dispatch job ON CONFLICT DO NOTHING
+    API->>DB: COMMIT
+    API-->>Restaurant: READY
+    Worker->>DB: Claim queued job with SKIP LOCKED
+    Worker->>DB: Expire old offers and find an eligible rider
+    Worker->>DB: INSERT PENDING offer
+    Worker->>Rider: Rider polls or receives the offer
+    Rider->>API: POST accept
+    API->>DB: Claim offer
+    API->>DB: Claim READY order
+    API->>DB: Increment rider load
+    API->>DB: COMMIT
+```
+
+| Invariant | Enforcement |
+|---|---|
+| At most one pending offer per order | Partial unique index on `(order_id) WHERE status='PENDING'` |
+| At most one accepted offer per order | Service invariant plus order compare-and-set |
+| An assigned order has one matching accepted offer | Atomic accept transaction |
+| Rider load matches READY/PICKED_UP assignments | Conditional increments/releases and invariant checks |
+| Rider load never exceeds capacity | Conditional capacity update |
+
+The dispatch lock order is **offers, then orders, then rider_profiles**. Status cancellation and delivery
+do not touch offers. They update the order first and then release rider capacity.
+
+### Walkthrough answers
+
+1. **How is double assignment prevented?** A pending offer has a partial unique index, the order
+   assignment is a compare-and-set on `rider_id IS NULL AND status='READY'`, rider load is a conditional
+   update, and acceptance uses one transaction with offers first, then the order, then rider capacity.
+2. **What happens after a rider accepts late?** The offer claim requires
+   `status='PENDING' AND expires_at > now()`; an expired accept returns `OFFER_EXPIRED` without
+   changing the order or rider, and the worker moves on to the next eligible rider.
+3. **How do location writes scale?** Location writes remain Redis-only as described in
+   "Rider location storage and offline detection"; PostgreSQL is used only for durable jobs and offers.
+
+Postgres is the durable queue, while Redis location state is disposable. Polling is the fallback and
+an in-process asyncio event wakes workers immediately. Workers disappear if a free-tier instance sleeps,
+but claimed jobs remain in Postgres and resume after wake. Capacity uses pending offers as soft
+accounting, then a hard conditional update at accept time.

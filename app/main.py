@@ -25,9 +25,31 @@ from app.routers.eval import router as eval_router
 from app.routers.locations import router as locations_router
 from app.routers.orders import router as orders_router
 from app.routers.payments import router as payments_router
+from app.routers.riders import router as riders_router
+from app.services.dispatch import dispatch_wake_event, process_one_job
 from app.services.locations import close_redis_client, get_redis_client, run_offline_sweeper
 
 logger = logging.getLogger("uvicorn.error")
+
+
+async def run_dispatch_worker() -> None:
+    settings = get_settings()
+    while True:
+        dispatch_wake_event.clear()
+        try:
+            worked = await process_one_job()
+        except Exception:
+            logger.exception("Dispatch worker failed")
+            worked = False
+        if not worked:
+            try:
+                await asyncio.wait_for(
+                    dispatch_wake_event.wait(),
+                    timeout=settings.DISPATCH_POLL_SECONDS,
+                )
+            except TimeoutError:
+                pass
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -35,9 +57,19 @@ async def lifespan(app: FastAPI):
     await seed_admin()
     get_redis_client()
     sweeper = asyncio.create_task(run_offline_sweeper())
+    dispatch_tasks: list[asyncio.Task] = []
+    if get_settings().DISPATCH_WORKER_ENABLED:
+        dispatch_tasks = [
+            asyncio.create_task(run_dispatch_worker())
+            for _ in range(get_settings().DISPATCH_WORKERS)
+        ]
     try:
         yield
     finally:
+        for task in dispatch_tasks:
+            task.cancel()
+        if dispatch_tasks:
+            await asyncio.gather(*dispatch_tasks, return_exceptions=True)
         sweeper.cancel()
         try:
             await sweeper
@@ -89,6 +121,7 @@ app.include_router(eval_router)
 app.include_router(orders_router)
 app.include_router(payments_router)
 app.include_router(locations_router)
+app.include_router(riders_router)
 
 
 def custom_openapi():

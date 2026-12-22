@@ -179,9 +179,7 @@ async def test_get_permission_matrix(client, db_session):
     order_id = response.json()["id"]
 
     order = await db_session.get(Order, order_id)
-    rider_id = await db_session.scalar(
-        select(User.id).where(User.email == "rider@example.com")
-    )
+    rider_id = await db_session.scalar(select(User.id).where(User.email == "rider@example.com"))
     order.rider_id = rider_id
     await db_session.commit()
 

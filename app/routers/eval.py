@@ -55,11 +55,13 @@ async def create_actors(
         db.add(user)
         await db.flush()
         db.add(RiderProfile(user_id=user.id, capacity=body.rider_capacity, current_load=0))
-        riders.append({
-            "id": str(user.id),
-            "token": create_access_token(str(user.id), "rider", expires_minutes=7 * 24 * 60),
-            "capacity": body.rider_capacity,
-        })
+        riders.append(
+            {
+                "id": str(user.id),
+                "token": create_access_token(str(user.id), "rider", expires_minutes=7 * 24 * 60),
+                "capacity": body.rider_capacity,
+            }
+        )
     for role, count, radius, target in (
         ("restaurant", body.restaurants, 1.0, restaurants),
         ("customer", body.customers, 3.0, customers),
@@ -75,9 +77,11 @@ async def create_actors(
             )
             db.add(user)
             await db.flush()
-            target.append({
-                "id": str(user.id),
-                "token": create_access_token(str(user.id), role, expires_minutes=7 * 24 * 60),
-            })
+            target.append(
+                {
+                    "id": str(user.id),
+                    "token": create_access_token(str(user.id), role, expires_minutes=7 * 24 * 60),
+                }
+            )
     await db.commit()
     return {"riders": riders, "restaurants": restaurants, "customers": customers}

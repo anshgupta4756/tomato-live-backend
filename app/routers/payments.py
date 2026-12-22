@@ -150,6 +150,4 @@ async def payment_webhook(
     if event_type != "payment.succeeded":
         return {"status": "ignored"}
     async with AsyncSessionLocal() as db:
-        return {
-            "status": await process_payment_event(db, event_id, event_type, order_id, amount)
-        }
+        return {"status": await process_payment_event(db, event_id, event_type, order_id, amount)}

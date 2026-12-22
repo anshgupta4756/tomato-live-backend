@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None
+    DISPATCH_RADIUS_M: int = 5000
+    OFFER_TTL_SECONDS: int = 30
+    DISPATCH_RETRY_SECONDS: int = 2
+    DISPATCH_WORKERS: int = 4
+    DISPATCH_WORKER_ENABLED: bool = True
+    DISPATCH_MAX_ATTEMPTS: int = 300
+    JOB_LOCK_TIMEOUT_SECONDS: int = 60
+    DISPATCH_POLL_SECONDS: float = 0.5
 
     @model_validator(mode="after")
     def validate_environment(self) -> "Settings":

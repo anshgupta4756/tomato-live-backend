@@ -5,6 +5,7 @@
 - Phase 1: foundation, auth, evaluation actors, orders, idempotency, and order state machine.
 - Phase 2A: signed, idempotent payment webhook and payment-gated restaurant acceptance.
 - Phase 2B: Redis rider-location ingestion, online rider lookup, and offline cleanup.
+- Phase 3: PostgreSQL dispatch queue, atomic offers and acceptances, and rider capacity claims.
 
 ## Next
 
@@ -15,3 +16,4 @@
 - Development uses an explicit dev JWT secret; production requires `JWT_SECRET` to be configured.
 - Production also requires `PAYMENT_WEBHOOK_SECRET`; the development example uses the organiser-provided test secret.
 - Compose publishes Redis on host port 6380 because port 6379 was already occupied in the development environment.
+- Dispatch uses PostgreSQL as the durable queue; Redis remains disposable location state.

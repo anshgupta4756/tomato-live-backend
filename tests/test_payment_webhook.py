@@ -122,9 +122,7 @@ async def test_invalid_signatures_and_stale_timestamps(client, db_session):
     assert forged.status_code == 401
     assert (await send_event(client, body[:-1] + b" ", signed_headers(body))).status_code == 401
     assert (await send_event(client, body, {})).status_code == 401
-    assert (
-        await send_event(client, body, {"X-Signature": "t=nope,v1=abcd"})
-    ).status_code == 401
+    assert (await send_event(client, body, {"X-Signature": "t=nope,v1=abcd"})).status_code == 401
     for timestamp in (int(time.time()) - 600, int(time.time()) + 600):
         stale_headers = signed_headers(body, timestamp=timestamp)
         response = await send_event(client, body, stale_headers)

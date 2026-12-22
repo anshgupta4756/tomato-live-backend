@@ -1,4 +1,29 @@
 services:
+  app:
+    build: .
+    environment:
+      APP_ENV: dev
+      DATABASE_URL: postgresql+asyncpg://tomato:tomato@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: change-this-development-secret
+      ENABLE_EVAL_HOOKS: "true"
+      PAYMENT_WEBHOOK_SECRET: whsec_aiopen_r2_test
+      DISPATCH_RADIUS_M: "5000"
+      OFFER_TTL_SECONDS: "30"
+      DISPATCH_RETRY_SECONDS: "2"
+      DISPATCH_WORKERS: "4"
+      DISPATCH_WORKER_ENABLED: "true"
+      DISPATCH_MAX_ATTEMPTS: "300"
+      JOB_LOCK_TIMEOUT_SECONDS: "60"
+      DISPATCH_POLL_SECONDS: "0.5"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   postgres:
     image: postgres:16
     environment:

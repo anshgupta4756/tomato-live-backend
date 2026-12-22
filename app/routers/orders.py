@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user
 from app.core.errors import AppError
 from app.db.session import get_db
+from app.models.dispatch import DispatchJob
 from app.models.order import Order, OrderEvent
-from app.models.user import User
+from app.models.user import RiderProfile, User
+from app.services.dispatch import dispatch_wake_event
 from app.services.order_serializer import serialize_order
 from app.services.order_state import is_actor_allowed
 
@@ -48,30 +50,45 @@ def normalize_items(body: dict) -> list[dict]:
     normalized: list[dict] = []
     for item in raw_items:
         if not isinstance(item, dict):
-            raise AppError(422, "VALIDATION_ERROR", "Request validation failed", [
-                {"field": "items", "message": "Each item must be an object"}
-            ])
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                [{"field": "items", "message": "Each item must be an object"}],
+            )
         name = item.get("name")
         price = item.get("price", item.get("unit_price"))
         quantity = item.get("quantity", item.get("qty"))
         if not isinstance(name, str) or not name.strip():
-            raise AppError(422, "VALIDATION_ERROR", "Request validation failed", [
-                {"field": "items.name", "message": "Name must be non-empty"}
-            ])
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                [{"field": "items.name", "message": "Name must be non-empty"}],
+            )
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
-            raise AppError(422, "VALIDATION_ERROR", "Request validation failed", [
-                {"field": "items.quantity", "message": "Quantity must be an integer >= 1"}
-            ])
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                [{"field": "items.quantity", "message": "Quantity must be an integer >= 1"}],
+            )
         try:
             price_value = Decimal(str(price))
         except (InvalidOperation, TypeError):
-            raise AppError(422, "VALIDATION_ERROR", "Request validation failed", [
-                {"field": "items.price", "message": "Price must be >= 0"}
-            ]) from None
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                [{"field": "items.price", "message": "Price must be >= 0"}],
+            ) from None
         if price_value < 0:
-            raise AppError(422, "VALIDATION_ERROR", "Request validation failed", [
-                {"field": "items.price", "message": "Price must be >= 0"}
-            ])
+            raise AppError(
+                422,
+                "VALIDATION_ERROR",
+                "Request validation failed",
+                [{"field": "items.price", "message": "Price must be >= 0"}],
+            )
         normalized.append(
             {
                 "name": name.strip(),
@@ -158,9 +175,12 @@ async def create_order(
     }
     if idempotency_key is not None:
         # This insert is the database arbiter for simultaneous identical requests.
-        statement = insert(Order).values(values).on_conflict_do_nothing(
-            constraint="uq_orders_customer_idempotency"
-        ).returning(Order.id)
+        statement = (
+            insert(Order)
+            .values(values)
+            .on_conflict_do_nothing(constraint="uq_orders_customer_idempotency")
+            .returning(Order.id)
+        )
         created_id = await db.scalar(statement)
     else:
         created_id = None
@@ -231,14 +251,11 @@ async def change_order_status(
         )
     requested = requested.upper()
 
-    owns_order = (
-        (user.role == "restaurant" and order.restaurant_id == user.id)
-        or (user.role == "customer" and order.customer_id == user.id)
+    owns_order = (user.role == "restaurant" and order.restaurant_id == user.id) or (
+        user.role == "customer" and order.customer_id == user.id
     )
     is_assigned_rider = (
-        user.role == "rider"
-        and order.rider_id is not None
-        and order.rider_id == user.id
+        user.role == "rider" and order.rider_id is not None and order.rider_id == user.id
     )
     if user.role not in {"admin", "restaurant", "rider", "customer"}:
         raise AppError(403, "FORBIDDEN", "Forbidden")
@@ -253,10 +270,7 @@ async def change_order_status(
         order.status == "PLACED"
         and requested == "ACCEPTED"
         and order.payment_status != "PAID"
-        and (
-            user.role == "admin"
-            or (user.role == "restaurant" and owns_order)
-        )
+        and (user.role == "admin" or (user.role == "restaurant" and owns_order))
     ):
         raise AppError(409, "PAYMENT_REQUIRED", "Payment is required before acceptance")
 
@@ -315,8 +329,28 @@ async def change_order_status(
             actor_role=user.role,
         )
     )
+    if updated.status == "READY" and updated.rider_id is None:
+        # Enqueue in the same transaction as READY so a worker can never lose the transition.
+        await db.execute(
+            insert(DispatchJob)
+            .values(order_id=updated.id, status="QUEUED")
+            .on_conflict_do_nothing()
+        )
+    if updated.status == "DELIVERED" or (
+        updated.status == "CANCELLED" and updated.rider_id is not None
+    ):
+        rider_id = updated.rider_id
+        if rider_id is not None:
+            # Release capacity only after the order compare-and-set succeeds.
+            await db.execute(
+                update(RiderProfile)
+                .where(RiderProfile.user_id == rider_id, RiderProfile.current_load > 0)
+                .values(current_load=RiderProfile.current_load - 1)
+            )
     await db.commit()
     await db.refresh(updated)
+    if updated.status == "READY" and updated.rider_id is None:
+        dispatch_wake_event.set()
     return serialize_order(updated)
 
 

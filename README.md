@@ -23,8 +23,15 @@ Run tests with a separate PostgreSQL database whose name contains `test`:
 ```powershell
 $env:TEST_DATABASE_URL="postgresql+asyncpg://tomato:tomato@localhost:5433/tomato_phase2_test"
 $env:TEST_REDIS_URL="redis://localhost:6380/15"
-python -m pytest
+.\\.venv\\Scripts\\python.exe -m pytest
 ruff check .
+```
+
+Dispatch smoke flow:
+
+```powershell
+$env:PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test"
+python scripts/smoke_flow.py http://localhost:8000
 ```
 
 ## Feature status
@@ -33,6 +40,7 @@ ruff check .
 - Order creation, reads, idempotency, and legal state transitions.
 - Signed, replay-protected, idempotent payment webhook; orders can be accepted only after successful payment.
 - Rider location ingestion and online location lookup using Redis, with 60-second offline detection.
+- PostgreSQL dispatch queue, atomic rider offers and acceptances, capacity guards, and worker recovery.
 
 ## Test logins
 
