@@ -117,7 +117,7 @@ async def process_one_job(now_hint=None) -> bool:
                 Offer.order_id == order_id,
                 Offer.rider_id == RiderProfile.user_id,
             )
-        )
+        ).correlate(RiderProfile)
         rows = (
             await db.execute(
                 select(
