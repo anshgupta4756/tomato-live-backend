@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None
+    LLM_MODEL: str = "claude-haiku-5-5"
+    LLM_TIMEOUT_SECONDS: float = 8.0
+    DELAY_SLA_SECONDS: int = 2700
+    DELAY_PAYMENT_SECONDS: int = 300
+    DELAY_ACCEPT_SECONDS: int = 300
+    DELAY_PREP_SECONDS: int = 900
+    DELAY_PICKUP_SECONDS: int = 600
+    SUPPORT_RATE_LIMIT_PER_MIN: int = 20
+    AUTH_RATE_LIMIT_PER_MIN: int = 30
     REDIS_MAX_CONNECTIONS: int = 30
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 5

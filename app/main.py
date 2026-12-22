@@ -20,6 +20,7 @@ from app.core.errors import (
 from app.core.security import hash_password
 from app.db.session import AsyncSessionLocal
 from app.models.user import User
+from app.routers.admin import router as admin_router
 from app.routers.auth import router as auth_router
 from app.routers.eval import router as eval_router
 from app.routers.locations import router as locations_router
@@ -126,6 +127,7 @@ app.include_router(locations_router)
 app.include_router(riders_router)
 app.include_router(tracking_router)
 app.include_router(support_router)
+app.include_router(admin_router)
 
 
 def custom_openapi():

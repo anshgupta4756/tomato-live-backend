@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +9,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.db.session import get_db
 from app.models.user import RiderProfile, User
 from app.schemas.auth import LoginRequest, RegisterRequest
+from app.services.rate_limit import client_ip_from_request, enforce_fixed_window_limit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -16,8 +17,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(
     body: RegisterRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> dict:
+    await enforce_fixed_window_limit(
+        "auth",
+        client_ip_from_request(request),
+        get_settings().AUTH_RATE_LIMIT_PER_MIN,
+    )
     result = await db.execute(select(User).where(User.email == body.email))
     if result.scalar_one_or_none() is not None:
         raise AppError(409, "EMAIL_TAKEN", "Email already registered")
@@ -42,8 +49,14 @@ async def register(
 @router.post("/login")
 async def login(
     body: LoginRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> dict:
+    await enforce_fixed_window_limit(
+        "auth",
+        client_ip_from_request(request),
+        get_settings().AUTH_RATE_LIMIT_PER_MIN,
+    )
     result = await db.execute(select(User).where(User.email == body.email))
     user = result.scalar_one_or_none()
     if (
