@@ -5,10 +5,14 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
+from asyncpg.exceptions import DeadlockDetectedError, SerializationError
 from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.dml import Update
 
 from app.core.security import create_access_token
+from app.db import session as db_session_module
 from app.main import run_dispatch_worker
 from app.models.dispatch import DispatchJob, Offer
 from app.models.order import Order
@@ -661,6 +665,60 @@ async def test_twenty_concurrent_accepts_of_same_offer_are_idempotent(
     profile = await db_session.get(RiderProfile, riders[0].id)
     assert all(response.status_code == 200 for response in responses)
     assert profile.current_load == 1
+    await assert_dispatch_invariants(db_session)
+
+
+async def test_accept_retries_deadlock_and_serialization_errors(
+    client, db_session, monkeypatch
+):
+    restaurant, customer, riders = await make_world(db_session, rider_count=1)
+    rider = riders[0]
+
+    for error_type in (DeadlockDetectedError, SerializationError):
+        order = await make_order(db_session, restaurant, customer)
+        offer = await make_offer(db_session, order, rider)
+        await db_session.commit()
+
+        class FailOnceSession(AsyncSession):
+            failed = False
+
+            async def execute(self, statement, *args, **kwargs):
+                if (
+                    not self.failed
+                    and isinstance(statement, Update)
+                    and statement.table.name == "offers"
+                ):
+                    self.failed = True
+                    raise DBAPIError(
+                        "UPDATE offers", {}, self.retry_error_type("retry")
+                    )
+                return await super().execute(statement, *args, **kwargs)
+
+            retry_error_type = error_type
+
+        monkeypatch.setattr(
+            db_session_module,
+            "AsyncSessionLocal",
+            async_sessionmaker(
+                db_session_module.engine,
+                expire_on_commit=False,
+                class_=FailOnceSession,
+            ),
+        )
+        response = await client.post(
+            f"/api/riders/{rider.id}/offers/{offer.id}/accept",
+            headers=auth_headers(rider),
+        )
+
+        assert response.status_code == 200
+        current_offer = await db_session.get(Offer, offer.id)
+        await db_session.refresh(current_offer)
+        assert current_offer.status == "ACCEPTED"
+        await db_session.refresh(await db_session.get(RiderProfile, rider.id))
+
+    profile = await db_session.get(RiderProfile, rider.id)
+    await db_session.refresh(profile)
+    assert profile.current_load == 2
     await assert_dispatch_invariants(db_session)
 
 
