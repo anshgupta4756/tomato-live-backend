@@ -6,6 +6,7 @@
 - Phase 2A: signed, idempotent payment webhook and payment-gated restaurant acceptance.
 - Phase 2B: Redis rider-location ingestion, online rider lookup, and offline cleanup.
 - Phase 3: PostgreSQL dispatch queue, atomic offers and acceptances, and rider capacity claims.
+- Phase 3B: Dispatch race, lifecycle, recovery, capacity, and load-invariant tests; 30-rider/100-order stress test.
 
 ## Next
 
@@ -17,3 +18,4 @@
 - Production also requires `PAYMENT_WEBHOOK_SECRET`; the development example uses the organiser-provided test secret.
 - Compose publishes Redis on host port 6380 because port 6379 was already occupied in the development environment.
 - Dispatch uses PostgreSQL as the durable queue; Redis remains disposable location state.
+- Dispatch audit fixed capacity-refusal job rescheduling and stale assignment reads during cancel races.

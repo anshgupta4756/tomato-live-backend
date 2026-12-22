@@ -71,7 +71,8 @@ async def nearest_online_riders(
     cutoff = current_timestamp(now) - get_settings().LOCATION_OFFLINE_SECONDS
     # Grow candidate windows so stale Redis entries do not consume the result limit
     # before enough genuinely online riders have been counted.
-    for window in (50, 100, 200, 400):
+    window = 50
+    while True:
         matches = await client.geosearch(
             GEO_KEY,
             longitude=lng,
@@ -94,7 +95,7 @@ async def nearest_online_riders(
             return online[:limit]
         if len(matches) < window:
             return online[:limit]
-    return online[:limit]
+        window *= 2
 
 
 async def is_online(rider_id: str, now: NowValue = None) -> bool:

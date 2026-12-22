@@ -96,12 +96,13 @@ async def accept_offer(
         try:
             claimed = (
                 await db.execute(
+                    # Lock the offer first to preserve offers -> orders -> profiles order.
                     update(Offer)
                     .where(
                         Offer.id == parsed_offer,
                         Offer.rider_id == parsed_rider,
                         Offer.status == "PENDING",
-                        Offer.expires_at > __import__("sqlalchemy").func.now(),
+                        Offer.expires_at > func.now(),
                     )
                     .values(status="ACCEPTED", responded_at=func.now())
                     .returning(Offer.order_id)
@@ -120,6 +121,7 @@ async def accept_offer(
                 await db.rollback()
                 raise AppError(409, "OFFER_EXPIRED", "Offer expired")
 
+            # This compare-and-set prevents separate offers from assigning the same order.
             order_result = await db.execute(
                 update(Order)
                 .where(
@@ -135,6 +137,7 @@ async def accept_offer(
                 await db.rollback()
                 raise AppError(409, "ORDER_NOT_AVAILABLE", "Order is no longer available")
 
+            # The conditional increment is the final guard against simultaneous capacity claims.
             capacity_result = await db.execute(
                 update(RiderProfile)
                 .where(
@@ -152,11 +155,21 @@ async def accept_offer(
                         .where(Offer.id == parsed_offer, Offer.status == "ACCEPTED")
                         .values(status="EXPIRED", responded_at=func.now())
                     )
-                    await recovery.execute(
-                        insert(DispatchJob)
-                        .values(order_id=claimed, status="QUEUED", run_at=func.now())
-                        .on_conflict_do_nothing()
+                    # Move an existing deferred job forward after capacity prevented acceptance.
+                    updated_job = await recovery.execute(
+                        update(DispatchJob)
+                        .where(
+                            DispatchJob.order_id == claimed,
+                            DispatchJob.status.in_(("QUEUED", "PROCESSING")),
+                        )
+                        .values(status="QUEUED", run_at=func.now(), locked_at=None)
                     )
+                    if updated_job.rowcount == 0:
+                        await recovery.execute(
+                            insert(DispatchJob)
+                            .values(order_id=claimed, status="QUEUED", run_at=func.now())
+                            .on_conflict_do_nothing()
+                        )
                     await recovery.commit()
                 raise AppError(409, "RIDER_AT_CAPACITY", "Rider is at capacity")
 

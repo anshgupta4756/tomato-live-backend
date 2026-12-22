@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import uuid
+from datetime import datetime
 
 from sqlalchemy import and_, exists, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 dispatch_wake_event = asyncio.Event()
 
 
-async def process_one_job(now_hint=None) -> bool:
+async def process_one_job(now_hint: datetime | None = None) -> bool:
     del now_hint
     settings = get_settings()
     async with AsyncSessionLocal() as db:
@@ -189,7 +190,7 @@ async def process_one_job(now_hint=None) -> bool:
 
 
 async def reschedule_job(db, job_id, attempts, settings) -> None:
-    if attempts >= settings.DISPATCH_MAX_ATTEMPTS:
+    if attempts > settings.DISPATCH_MAX_ATTEMPTS:
         await db.execute(
             update(DispatchJob)
             .where(DispatchJob.id == job_id)
@@ -234,7 +235,6 @@ async def assert_dispatch_invariants(db) -> None:
         text(
             "SELECT o.id FROM orders o "
             "WHERE o.rider_id IS NOT NULL "
-            "AND o.status IN ('READY','PICKED_UP') "
             "AND (SELECT count(*) FROM offers f "
             "WHERE f.order_id=o.id AND f.status='ACCEPTED' AND f.rider_id=o.rider_id) != 1"
         )

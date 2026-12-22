@@ -26,7 +26,9 @@ async def test_ping_updates_position_and_last_seen():
     assert await client.zscore(locations.LASTSEEN_KEY, rider_id) == 1005
 
 
-async def test_growing_window_finds_three_online_after_sixty_stale_riders():
+async def test_growing_window_finds_three_online_after_sixty_stale_riders(
+    db_session,
+):
     for index in range(60):
         await locations.record_ping(
             f"stale-{index}",
@@ -54,6 +56,9 @@ async def test_growing_window_finds_three_online_after_sixty_stale_riders():
         "online-1",
         "online-2",
     }
+    from app.services.dispatch import assert_dispatch_invariants
+
+    await assert_dispatch_invariants(db_session)
 
 
 async def test_nearest_online_radius_distance_and_limit():

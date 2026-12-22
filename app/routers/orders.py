@@ -301,6 +301,7 @@ async def change_order_status(
         values[timestamp_column] = func.now()
 
     # The compare-and-set prevents simultaneous transitions from both succeeding.
+    previous_status = order.status
     statement = (
         update(Order)
         .where(Order.id == parsed_id, Order.status == order.status)
@@ -320,10 +321,11 @@ async def change_order_status(
             f"Illegal transition from {current.status} to {requested}",
         )
 
+    await db.refresh(updated)
     db.add(
         OrderEvent(
             order_id=updated.id,
-            from_status=order.status,
+            from_status=previous_status,
             to_status=requested,
             actor_id=user.id,
             actor_role=user.role,

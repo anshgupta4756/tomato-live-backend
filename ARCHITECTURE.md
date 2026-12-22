@@ -217,3 +217,12 @@ Postgres is the durable queue, while Redis location state is disposable. Polling
 an in-process asyncio event wakes workers immediately. Workers disappear if a free-tier instance sleeps,
 but claimed jobs remain in Postgres and resume after wake. Capacity uses pending offers as soft
 accounting, then a hard conditional update at accept time.
+
+### Bugs found by tests
+
+- A capacity refusal left an existing dispatch job scheduled at the offer's old expiry. The six-offer
+  capacity race test exposed it; the recovery transaction now moves the active job's `run_at` to
+  database `now()`.
+- A cancellation racing with offer acceptance could read a stale `rider_id` and fail to release rider
+  capacity. The 20-iteration accept/cancel race test exposed it; the status route now refreshes the
+  compare-and-set result before releasing capacity and preserves the prior status for the audit event.
