@@ -31,6 +31,7 @@ if not ("test" in redis_database or redis_database.isdigit() and int(redis_datab
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 
 TEST_DATABASE_URL = normalize_database_url(TEST_DATABASE_URL)
+from app.db.session import engine as app_engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 test_engine = create_async_engine(TEST_DATABASE_URL, pool_pre_ping=True, poolclass=NullPool)
@@ -72,6 +73,12 @@ async def truncate_tables() -> AsyncGenerator[None, None]:
             await connection.execute(
                 text(f"TRUNCATE TABLE {', '.join(names)} RESTART IDENTITY CASCADE")
             )
+
+
+@pytest.fixture(autouse=True)
+async def dispose_app_engine() -> AsyncGenerator[None, None]:
+    yield
+    await app_engine.dispose()
 
 
 @pytest.fixture

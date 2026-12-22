@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     WEBHOOK_TOLERANCE_SECONDS: int = 300
     LOCATION_OFFLINE_SECONDS: int = 60
     SWEEP_INTERVAL_SECONDS: int = 15
+    AVG_SPEED_KMPH: int = 20
+    TRACK_HEARTBEAT_SECONDS: int = 15
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None

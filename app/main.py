@@ -26,6 +26,7 @@ from app.routers.locations import router as locations_router
 from app.routers.orders import router as orders_router
 from app.routers.payments import router as payments_router
 from app.routers.riders import router as riders_router
+from app.routers.tracking import router as tracking_router
 from app.services.dispatch import dispatch_wake_event, process_one_job
 from app.services.locations import close_redis_client, get_redis_client, run_offline_sweeper
 
@@ -122,6 +123,7 @@ app.include_router(orders_router)
 app.include_router(payments_router)
 app.include_router(locations_router)
 app.include_router(riders_router)
+app.include_router(tracking_router)
 
 
 def custom_openapi():

@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 from app.core.errors import AppError
 from app.core.security import decode_access_token
 from app.schemas.location import LocationPingRequest
+from app.services.broker import broker, rider_topic
 from app.services.locations import record_ping
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
@@ -41,9 +42,13 @@ async def update_location(
         updated_at = await record_ping(rider_id, body.lat, body.lng)
     except RedisError:
         raise AppError(503, "SERVICE_UNAVAILABLE", "Location service is unavailable") from None
-    return {
+    location = {
         "rider_id": rider_id,
         "lat": body.lat,
         "lng": body.lng,
         "updated_at": datetime.fromtimestamp(updated_at, timezone.utc).isoformat(),
+    }
+    broker.publish(rider_topic(rider_id), "location", location)
+    return {
+        **location,
     }

@@ -144,7 +144,8 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
             await reschedule_job(db, job_id, attempts, settings)
             return True
 
-        eligible.sort(key=lambda item: item[0])
+        # Vary exact-distance ties per order so one rider does not become a throughput bottleneck.
+        eligible.sort(key=lambda item: (item[0], item[1].int ^ order_id.int))
         rider_id = eligible[0][1]
         statement = (
             insert(Offer)

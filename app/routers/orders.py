@@ -8,13 +8,17 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.deps import get_current_user
 from app.core.errors import AppError
 from app.db.session import get_db
 from app.models.dispatch import DispatchJob
 from app.models.order import Order, OrderEvent
 from app.models.user import RiderProfile, User
+from app.services.broker import broker, order_topic
 from app.services.dispatch import dispatch_wake_event
+from app.services.eta import compute_eta
+from app.services.locations import get_location
 from app.services.order_serializer import serialize_order
 from app.services.order_state import is_actor_allowed
 
@@ -350,10 +354,51 @@ async def change_order_status(
                 .values(current_load=RiderProfile.current_load - 1)
             )
     await db.commit()
+    broker.publish(
+        order_topic(str(updated.id)),
+        "status",
+        {
+            "order_id": str(updated.id),
+            "status": updated.status,
+            "rider_id": str(updated.rider_id) if updated.rider_id else None,
+            "updated_at": updated.updated_at.isoformat(),
+        },
+    )
     await db.refresh(updated)
     if updated.status == "READY" and updated.rider_id is None:
         dispatch_wake_event.set()
     return serialize_order(updated)
+
+
+async def tracking_fields(order: Order, db: AsyncSession) -> dict[str, object]:
+    rider_location = (
+        await get_location(str(order.rider_id)) if order.rider_id is not None else None
+    )
+    rider_pos = (
+        (rider_location["lat"], rider_location["lng"])
+        if rider_location is not None
+        else None
+    )
+    restaurant_pos = None
+    delivery_pos = None
+    if order.rider_id is not None:
+        restaurant = await db.get(User, order.restaurant_id)
+        if restaurant is not None and restaurant.lat is not None and restaurant.lng is not None:
+            restaurant_pos = (restaurant.lat, restaurant.lng)
+        if order.delivery_lat is not None and order.delivery_lng is not None:
+            delivery_pos = (order.delivery_lat, order.delivery_lng)
+    eta = (
+        compute_eta(
+            order.status,
+            rider_pos,
+            restaurant_pos,
+            delivery_pos,
+            get_settings().AVG_SPEED_KMPH,
+        )["eta_seconds"]
+        if order.rider_id is not None
+        else None
+    )
+    return {"eta_seconds": eta, "rider_location": rider_location}
 
 
 @router.get("/{order_id}")
@@ -370,11 +415,19 @@ async def get_order(
     if order is None:
         raise AppError(404, "ORDER_NOT_FOUND", "Order not found")
     if user.role == "admin":
-        return serialize_order(order)
+        response = serialize_order(order)
+        response.update(await tracking_fields(order, db))
+        return response
     if user.role == "customer" and order.customer_id == user.id:
-        return serialize_order(order)
+        response = serialize_order(order)
+        response.update(await tracking_fields(order, db))
+        return response
     if user.role == "restaurant" and order.restaurant_id == user.id:
-        return serialize_order(order)
+        response = serialize_order(order)
+        response.update(await tracking_fields(order, db))
+        return response
     if user.role == "rider" and order.rider_id == user.id:
-        return serialize_order(order)
+        response = serialize_order(order)
+        response.update(await tracking_fields(order, db))
+        return response
     raise AppError(403, "FORBIDDEN", "Forbidden")

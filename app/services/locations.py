@@ -106,6 +106,26 @@ async def is_online(rider_id: str, now: NowValue = None) -> bool:
     return float(last_seen) >= cutoff
 
 
+async def get_location(rider_id: str) -> dict[str, float | str] | None:
+    client = get_redis_client()
+    async with client.pipeline(transaction=False) as pipeline:
+        pipeline.geopos(GEO_KEY, rider_id)
+        pipeline.zscore(LASTSEEN_KEY, rider_id)
+        position, last_seen = await pipeline.execute()
+    if not position or position[0] is None or last_seen is None:
+        return None
+    timestamp = float(last_seen)
+    cutoff = current_timestamp() - get_settings().LOCATION_OFFLINE_SECONDS
+    if timestamp < cutoff:
+        return None
+    longitude, latitude = map(float, position[0])
+    return {
+        "lat": latitude,
+        "lng": longitude,
+        "updated_at": datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
+    }
+
+
 async def sweep_offline(now: NowValue = None) -> int:
     cutoff = current_timestamp(now) - get_settings().LOCATION_OFFLINE_SECONDS
     client = get_redis_client()

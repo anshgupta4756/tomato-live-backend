@@ -1,7 +1,8 @@
 from uuid import UUID
 
+import jwt
 from asyncpg.exceptions import DeadlockDetectedError, SerializationError
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
@@ -9,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
 from app.core.errors import AppError
+from app.core.security import decode_access_token
 from app.db.session import AsyncSessionLocal, get_db
 from app.models.dispatch import DispatchJob, Offer
 from app.models.order import Order
 from app.models.user import RiderProfile, User
+from app.services.broker import broker, order_topic
 from app.services.order_serializer import serialize_order
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
@@ -28,14 +31,24 @@ def parse_uuid(value: str) -> UUID:
 @router.get("/{rider_id}/offers")
 async def get_offers(
     rider_id: str,
-    user: User = Depends(get_current_user),  # noqa: B008
+    authorization: str | None = Header(default=None, alias="Authorization"),
     db: AsyncSession = Depends(get_db),  # noqa: B008
 ) -> dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise AppError(401, "UNAUTHENTICATED", "Authentication required")
+    try:
+        claims = decode_access_token(authorization[7:].strip())
+        actor_id = UUID(claims["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        raise AppError(401, "UNAUTHENTICATED", "Authentication required") from None
     try:
         parsed_rider = UUID(rider_id)
     except (TypeError, ValueError, AttributeError):
         raise AppError(404, "RIDER_NOT_FOUND", "Rider not found") from None
-    if user.role != "admin" and (user.role != "rider" or user.id != parsed_rider):
+    # The signed claims authorize this high-frequency read without a redundant user lookup.
+    if claims.get("role") != "admin" and (
+        claims.get("role") != "rider" or actor_id != parsed_rider
+    ):
         raise AppError(403, "FORBIDDEN", "Forbidden")
 
     rows = (
@@ -174,15 +187,17 @@ async def accept_offer(
                 raise AppError(409, "RIDER_AT_CAPACITY", "Rider is at capacity")
 
             await db.commit()
-            await db.refresh(order)
-            # Acceptance makes the queued dispatch job obsolete; retire it after releasing the
-            # offer/order locks so a worker holding the job cannot deadlock this transaction.
-            await db.execute(
-                update(DispatchJob)
-                .where(DispatchJob.order_id == claimed, DispatchJob.status == "QUEUED")
-                .values(status="DONE", locked_at=None)
+            broker.publish(
+                order_topic(str(order.id)),
+                "assigned",
+                {
+                    "order_id": str(order.id),
+                    "status": order.status,
+                    "rider_id": str(parsed_rider),
+                    "updated_at": order.updated_at.isoformat(),
+                },
             )
-            await db.commit()
+            await db.refresh(order)
             return {
                 "offer_id": str(parsed_offer),
                 "order_id": str(claimed),

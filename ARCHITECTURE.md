@@ -5,6 +5,8 @@
 Tomato Live is a FastAPI backend using PostgreSQL as the authority for orders and state
 transitions. HTTP routers perform validation and authentication; services contain
 normalised serialization and state-machine rules; SQLAlchemy sessions execute database work.
+The app keeps a 5-connection pool with up to 10 overflow connections for bursts of concurrent
+API polling and dispatch-worker activity.
 
 ## Module map
 
@@ -149,6 +151,26 @@ that rough capacity estimate.
 
 The trade-off is that Redis location data is disposable and can be lost on restart. Riders
 already resend their position every 5 seconds, so the keys rebuild as the next pings arrive.
+
+## Live tracking and ETA
+
+Rider pings write coordinates and last-seen time to Redis first, then synchronously publish a
+location event to the in-process broker; the ping path never queries PostgreSQL. Order status
+events publish only after their transaction commits, and successful offer acceptance publishes
+an assignment event after commit. The broker keeps a bounded queue of 100 events per subscriber.
+When a queue is full it replaces the oldest location event; transition events are retained, even
+when that requires a pending critical-event backlog.
+
+`GET /api/orders/:id/track` authenticates the customer, restaurant, assigned rider, or admin.
+It accepts the Bearer header or a `token` query parameter for browser `EventSource` clients.
+The stream starts with a snapshot, follows the order topic and assigned rider topic, and removes
+subscriptions on disconnect. ETA uses a 20 km/h configurable average speed and the haversine
+distance; READY includes the rider-to-restaurant and restaurant-to-delivery legs, while
+PICKED_UP uses the rider-to-delivery leg. Keepalive comments default to a 15-second interval.
+
+The broker is process-local and supports one deployable instance. Running multiple API instances
+requires a shared pub/sub service such as Redis pub/sub so subscribers connected to every instance
+receive status and location changes.
 
 ## Error format
 
