@@ -175,6 +175,14 @@ async def accept_offer(
 
             await db.commit()
             await db.refresh(order)
+            # Acceptance makes the queued dispatch job obsolete; retire it after releasing the
+            # offer/order locks so a worker holding the job cannot deadlock this transaction.
+            await db.execute(
+                update(DispatchJob)
+                .where(DispatchJob.order_id == claimed, DispatchJob.status == "QUEUED")
+                .values(status="DONE", locked_at=None)
+            )
+            await db.commit()
             return {
                 "offer_id": str(parsed_offer),
                 "order_id": str(claimed),

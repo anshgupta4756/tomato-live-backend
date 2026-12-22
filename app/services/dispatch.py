@@ -47,8 +47,23 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
         job_id = job_row["id"]
         order_id = job_row["order_id"]
         attempts = job_row["attempts"]
-        order = await db.get(Order, order_id)
-        if order is None or order.status != "READY" or order.rider_id is not None:
+        order_row = (
+            await db.execute(
+                select(Order, User.lat, User.lng)
+                .join(User, User.id == Order.restaurant_id)
+                .where(Order.id == order_id)
+            )
+        ).first()
+        if order_row is None:
+            await db.execute(
+                update(DispatchJob)
+                .where(DispatchJob.id == job_id)
+                .values(status="DONE", locked_at=None)
+            )
+            await db.commit()
+            return True
+        order, restaurant_lat, restaurant_lng = order_row
+        if order.status != "READY" or order.rider_id is not None:
             await db.execute(
                 update(DispatchJob)
                 .where(DispatchJob.id == job_id)
@@ -65,33 +80,8 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
             ),
             {"order_id": order_id},
         )
-        pending = await db.scalar(
-            select(Offer).where(
-                Offer.order_id == order_id,
-                Offer.status == "PENDING",
-                Offer.expires_at > func.now(),
-            )
-        )
-        if pending is not None:
-            await db.execute(
-                update(DispatchJob)
-                .where(DispatchJob.id == job_id)
-                .values(status="QUEUED", run_at=pending.expires_at, locked_at=None)
-            )
-            await db.commit()
-            return True
-
-        restaurant = await db.get(User, order.restaurant_id)
-        origin_lat = (
-            restaurant.lat
-            if restaurant is not None and restaurant.lat is not None
-            else order.delivery_lat
-        )
-        origin_lng = (
-            restaurant.lng
-            if restaurant is not None and restaurant.lng is not None
-            else order.delivery_lng
-        )
+        origin_lat = restaurant_lat if restaurant_lat is not None else order.delivery_lat
+        origin_lng = restaurant_lng if restaurant_lng is not None else order.delivery_lng
         if origin_lat is None or origin_lng is None:
             logger.warning("Dispatch exhausted: order %s has no dispatch origin", order_id)
             await db.execute(
@@ -166,20 +156,32 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
                 + text(f"make_interval(secs => {settings.OFFER_TTL_SECONDS})"),
             )
             .on_conflict_do_nothing()
-            .returning(Offer.id)
+            .returning(Offer.id, Offer.expires_at)
         )
-        offer_row = await db.execute(statement)
-        offer_id = offer_row.scalar_one_or_none()
-        if offer_id is None:
+        inserted_offer = (await db.execute(statement)).first()
+        if inserted_offer is None:
+            pending_expiry = await db.scalar(
+                select(Offer.expires_at).where(
+                    Offer.order_id == order_id,
+                    Offer.status == "PENDING",
+                    Offer.expires_at > func.now(),
+                )
+            )
+            # Unique constraints arbitrate concurrent offers; only a live offer needs a retry.
+            job_values = {"status": "DONE", "locked_at": None}
+            if pending_expiry is not None:
+                job_values = {
+                    "status": "QUEUED",
+                    "run_at": pending_expiry,
+                    "locked_at": None,
+                }
             await db.execute(
-                update(DispatchJob)
-                .where(DispatchJob.id == job_id)
-                .values(status="QUEUED", run_at=func.now(), locked_at=None)
+                update(DispatchJob).where(DispatchJob.id == job_id).values(**job_values)
             )
             await db.commit()
             return True
 
-        expires_at = await db.scalar(select(Offer.expires_at).where(Offer.id == offer_id))
+        _, expires_at = inserted_offer
         await db.execute(
             update(DispatchJob)
             .where(DispatchJob.id == job_id)
