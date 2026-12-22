@@ -11,10 +11,14 @@
 - Phase 4A: SSE live tracking, Redis rider-location snapshots, bounded event broker, and ETA.
 - Phase 4B: grounded `/api/support/ask` responses backed by order-status and rider-location tools.
 - Phase 4C: admin-only delay classification with evidence from current order and rider-location state.
+- P1: Free-tier hardening with `BlockingConnectionPool` (`REDIS_MAX_CONNECTIONS=30`, 5s timeout) and configurable Postgres pool (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=5`, `pool_pre_ping=True`).
+- P2: Anthropic `LLMClient` behind `LLM_API_KEY`, `TOOL_NAMES` constants (5 read-only server-bound tools), grounding guard, `OTHER` intent & privacy 404, 9-category SLA delay classifier, `GET /api/admin/delays`, and Redis fixed-window rate limiting on auth & support.
+- P3: Async load simulator (`scripts/simulate.py`) verified with `--quick` (30 riders, 90 orders, 30s) against local Docker stack with zero violations.
+- P4: Updated `README.md`, `ARCHITECTURE.md`, and extended `scripts/smoke_flow.py` with SSE tracking and `/api/support/ask` assertions.
 
 ## Next
 
-- No remaining Phase 4 scope from this prompt.
+- P5 final audit (OpenAPI contract check, M1-M7 mapping, secrets check, final Docker smoke & simulation run).
 
 ## Decisions
 
@@ -26,5 +30,6 @@
 - Dispatch worker avoids repeated pending-offer reads on the normal path, balances exact-distance ties per order, and lets unique inserts arbitrate concurrent pending offers.
 - Tracking uses a single-instance in-memory broker; location events may be coalesced, but state transitions are retained.
 - ETA uses haversine distance with a configurable 20 km/h average speed.
-- Support uses deterministic tool results because no provider, model, or canonical tool names are specified.
-- Delay classification reports an observed stage and evidence, not SLA lateness, because no promised delivery time is stored.
+- Support uses deterministic fallback answers when `LLM_API_KEY` is unset, on LLM errors/timeouts, or when the grounding guard detects a status/ETA mismatch.
+- Added `GET /api/admin/delays` as the admin delay classification endpoint returning `{"counts", "orders"}`.
+- Other-customer `/api/support/ask` requests return 404 `ORDER_NOT_FOUND` (same as missing order) so order existence is not leaked.

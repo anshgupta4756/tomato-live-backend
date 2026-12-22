@@ -5,8 +5,7 @@
 Tomato Live is a FastAPI backend using PostgreSQL as the authority for orders and state
 transitions. HTTP routers perform validation and authentication; services contain
 normalised serialization and state-machine rules; SQLAlchemy sessions execute database work.
-The app keeps a 5-connection pool with up to 10 overflow connections for bursts of concurrent
-API polling and dispatch-worker activity.
+The app keeps a configurable PostgreSQL pool (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=5`, `pool_pre_ping=True`) and a Redis `BlockingConnectionPool` (`REDIS_MAX_CONNECTIONS=30`, 5-second timeout) to stay within free-tier connection limits.
 
 ## Module map
 
@@ -154,42 +153,92 @@ already resend their position every 5 seconds, so the keys rebuild as the next p
 
 ## Live tracking and ETA
 
+```mermaid
+sequenceDiagram
+    participant Customer
+    participant SSE as GET /api/orders/:id/track
+    participant Broker as In-memory Broker
+    participant Redis as Redis GEO/LastSeen
+    participant API as Orders & Riders API
+
+    Customer->>SSE: Connect (Bearer or ?token=)
+    SSE->>Redis: Read latest rider location
+    SSE-->>Customer: event: snapshot (+ ETA)
+    API->>Broker: Post-commit assigned / status event
+    Broker-->>SSE: Deliver order event
+    SSE-->>Customer: event: assigned / status
+    API->>Redis: Rider ping (GEOADD + ZADD)
+    API->>Broker: Publish location event
+    Broker-->>SSE: Deliver rider location
+    SSE-->>Customer: event: location (+ ETA)
+    API->>Broker: Post-commit DELIVERED / CANCELLED
+    Broker-->>SSE: Deliver terminal status
+    SSE-->>Customer: event: status, then event: end
+```
+
 Rider pings write coordinates and last-seen time to Redis first, then synchronously publish a
 location event to the in-process broker; the ping path never queries PostgreSQL. Order status
 events publish only after their transaction commits, and successful offer acceptance publishes
-an assignment event after commit. The broker keeps a bounded queue of 100 events per subscriber.
-When a queue is full it replaces the oldest location event; transition events are retained, even
-when that requires a pending critical-event backlog.
+an assignment event after commit.
 
-`GET /api/orders/:id/track` authenticates the customer, restaurant, assigned rider, or admin.
-It accepts the Bearer header or a `token` query parameter for browser `EventSource` clients.
-The stream starts with a snapshot, follows the order topic and assigned rider topic, and removes
-subscriptions on disconnect. ETA uses a 20 km/h configurable average speed and the haversine
-distance; READY includes the rider-to-restaurant and restaurant-to-delivery legs, while
-PICKED_UP uses the rider-to-delivery leg. Keepalive comments default to a 15-second interval.
+**Broker and trade-off:** The broker keeps a bounded queue of 100 events per subscriber. When a
+queue is full it replaces the oldest location event; transition events (`assigned`, `status`) are
+retained in a critical backlog. Because the broker is process-local, it supports one deployable
+instance; scaling to multiple API instances would require a shared pub/sub service such as Redis
+pub/sub.
 
-The broker is process-local and supports one deployable instance. Running multiple API instances
-requires a shared pub/sub service such as Redis pub/sub so subscribers connected to every instance
-receive status and location changes.
+**ETA formula:** ETA uses the haversine great-circle distance and a configurable average speed
+(`AVG_SPEED_KMPH`, default `20` km/h):
+- `READY`: `distance_m = haversine(rider, restaurant) + haversine(restaurant, delivery)`
+- `PICKED_UP`: `distance_m = haversine(rider, delivery)`
+- `eta_seconds = ceil(distance_m / 1000 / speed_kmph * 3600)`
 
-## Grounded customer support
+`GET /api/orders/:id/track` authenticates the customer, restaurant, assigned rider, or admin via
+the `Authorization: Bearer` header or `?token=` query parameter, and emits `: keepalive` comments
+every `TRACK_HEARTBEAT_SECONDS` (default 15s).
 
-`POST /api/support/ask` accepts an order UUID and a natural-language `question` from the order's
-customer (or an admin). The support service invokes `get_order_status` and, when a rider is
-assigned, `get_rider_location`; the answer and structured status/location fields come directly
-from those tool results. If the order has no promised delivery time, the answer says lateness
-cannot be confirmed rather than inventing a deadline or status.
+## Grounded customer support and delay classifier
 
-The brief does not specify an AI provider, model, or canonical tool names. This implementation
-uses deterministic tool-backed answers and names the tools `get_order_status` and
-`get_rider_location`; it makes no external model request.
+`POST /api/support/ask` classifies the question into `WHERE_IS_ORDER`, `WHY_LATE`, `OTHER` (fixed
+polite reply, never calls LLM), or admin-only `classify_delay`. Non-owned orders return 404
+`ORDER_NOT_FOUND` (identical to missing orders) so order existence is never leaked.
 
-Ops can request a delay classification through the same endpoint with a question such as
-`"Classify the delay reason for ops"`; only admins may use this intent. The
-`classify_delay_reason` tool labels the current observed stage (for example, waiting for rider
-assignment or no fresh rider location) and returns the supporting order/location facts. Because
-the data model has no promised-delivery timestamp, `late_confirmed` remains false; the result is
-a stage to investigate, not a claim that an SLA was missed.
+- **Tools (`TOOL_NAMES`):** Five read-only, server-bound tools (`get_order_status`,
+  `get_rider_location`, `classify_delay_reason`, `get_eta`, `get_order_timeline`). The model
+  supplies no arguments; order ID and caller authorization are enforced inside the tool layer.
+- **LLM client & grounding guard:** When `LLM_API_KEY` is set, `AnthropicLLMClient` calls the
+  Anthropic Messages API (`temperature=0`, `max_tokens=400`, `LLM_TIMEOUT_SECONDS=8`, max 4 tool
+  rounds). A grounding guard verifies that any status words (`PLACED`, `ACCEPTED`, `READY`,
+  `PICKED_UP`, `DELIVERED`, `CANCELLED`) and ETA minutes in the model's answer match the tool
+  facts. Any mismatch, error, timeout, or missing key falls back to the deterministic answer
+  (`source: "fallback"`).
+- **Delay classifier (`GET /api/admin/delays`):** Admin-only endpoint classifying orders across 9
+  categories (`NOT_LATE`, `PAYMENT_PENDING`, `RESTAURANT_SLOW_TO_ACCEPT`, `RESTAURANT_PREP_SLOW`,
+  `NO_RIDER_AVAILABLE`, `RIDER_SLOW_TO_ACCEPT`, `RIDER_SLOW_TO_PICKUP`, `DELIVERY_SLOWER_THAN_ETA`,
+  `CANCELLED`) using `DELAY_SLA_SECONDS` (default 2700s) and per-stage config thresholds, returning
+  `{"counts", "orders": [{"order_id", "reason", "evidence"}]}`.
+
+## Rate limiting
+
+A Redis fixed-window per-minute limiter (`ratelimit:<scope>:<id>:<minute>`) protects:
+- `POST /api/support/ask` (`SUPPORT_RATE_LIMIT_PER_MIN=20` per user)
+- `POST /api/auth/login` and `POST /api/auth/register` (`AUTH_RATE_LIMIT_PER_MIN=30` per IP)
+
+Exceeding the limit returns `429 RATE_LIMITED` in the standard error format with a `Retry-After`
+header. If Redis fails, the limiter logs a warning and fails open. Dispatch endpoints (`/api/orders`,
+`/api/riders/...`) are deliberately excluded from rate limiting.
+
+## Known limitations
+
+- **Single-instance in-memory broker:** SSE tracking subscriptions live in process memory and do
+  not fan out across multiple horizontal replicas.
+- **Free tier sleeps when idle:** Render free web services spin down after inactivity; the first
+  request after sleep incurs cold-start latency.
+- **Redis data is disposable:** Rider locations and rate-limit counters live only in Redis and
+  reset if Redis restarts (riders rebuild location state on their next 5s ping).
+- **JWTs cannot be revoked before expiry:** Stateless bearer tokens remain valid until `exp`.
+- **Configurable delay SLA:** `DELAY_SLA_SECONDS` is a global config threshold, not a per-order
+  promised delivery timestamp stored on the order.
 
 ## Error format
 
