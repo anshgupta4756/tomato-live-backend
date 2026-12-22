@@ -34,6 +34,15 @@ $env:PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test"
 python scripts/smoke_flow.py http://localhost:8000
 ```
 
+Load simulator:
+
+```powershell
+$env:PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test"
+python scripts/simulate.py http://localhost:8000 --quick
+```
+
+Options: `--riders` (default `100`), `--orders` (default `300`), `--duration` (default `100`), `--quick` (`30` riders, `90` orders, `30` seconds). The script verifies zero double assignments, zero capacity violations, and <= 1% failed requests.
+
 ## Feature status
 
 - Authentication and role-based access for customers, restaurants, riders, and admins.
