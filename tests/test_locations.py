@@ -133,6 +133,14 @@ async def test_location_auth_validation_aliases_and_no_database_queries(client, 
         )
         assert alias.status_code == 200
         assert alias.json()["rider_id"] == rider_id
+        preferred = await client.post(
+            f"/api/riders/{rider_id}/location",
+            headers={"Authorization": f"Bearer {rider_token}"},
+            json={"lat": 3, "lng": 4, "latitude": 91, "longitude": 92},
+        )
+        assert preferred.status_code == 200
+        assert preferred.json()["lat"] == 3
+        assert preferred.json()["lng"] == 4
         admin = await client.post(
             f"/api/riders/{rider_id}/location",
             headers={"Authorization": f"Bearer {admin_token}"},

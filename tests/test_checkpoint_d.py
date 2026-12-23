@@ -161,6 +161,38 @@ async def test_legal_http_edges_and_payment(client, db_session):
     assert payment_required.json()["error"]["code"] == "PAYMENT_REQUIRED"
 
 
+async def test_status_aliases_and_primary_name_precedence(client, db_session):
+    order, _, _, restaurant_token, _ = await create_order(
+        client,
+        db_session,
+        payment_status="PAID",
+    )
+
+    accepted = await client.post(
+        f"/api/orders/{order.id}/status",
+        headers={"Authorization": f"Bearer {restaurant_token}"},
+        json={"new_status": "ACCEPTED"},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "ACCEPTED"
+
+    ready = await client.post(
+        f"/api/orders/{order.id}/status",
+        headers={"Authorization": f"Bearer {restaurant_token}"},
+        json={"state": "READY"},
+    )
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "READY"
+
+    preferred = await client.post(
+        f"/api/orders/{order.id}/status",
+        headers={"Authorization": f"Bearer {restaurant_token}"},
+        json={"status": "READY", "new_status": "CANCELLED", "state": "CANCELLED"},
+    )
+    assert preferred.status_code == 409
+    assert preferred.json()["error"]["code"] == "ILLEGAL_TRANSITION"
+
+
 async def test_illegal_wrong_owner_unknown_and_repeat(client, db_session):
     order, customer, restaurant, restaurant_token, customer_token = await create_order(
         client,

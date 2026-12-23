@@ -81,6 +81,43 @@ async def test_create_only_total_and_bad_inputs(client):
     assert customer["id"]
 
 
+async def test_create_accepts_field_aliases_and_prefers_current_names(client):
+    restaurant = await register(client, "alias-restaurant@example.com", "restaurant")
+    await register(client, "alias-customer@example.com", "customer")
+    token = await login(client, "alias-customer@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    amount = await client.post(
+        "/api/orders",
+        headers=headers,
+        json={"restaurantId": restaurant["id"], "amount": 11},
+    )
+    assert amount.status_code == 201
+    assert amount.json()["total"] == 11
+
+    order_total = await client.post(
+        "/api/orders",
+        headers=headers,
+        json={"restaurantId": restaurant["id"], "order_total": 12},
+    )
+    assert order_total.status_code == 201
+    assert order_total.json()["total"] == 12
+
+    preferred = await client.post(
+        "/api/orders",
+        headers=headers,
+        json={
+            "restaurant_id": restaurant["id"],
+            "restaurantId": "00000000-0000-0000-0000-000000000001",
+            "total": 13,
+            "amount": 99,
+            "order_total": 98,
+        },
+    )
+    assert preferred.status_code == 201
+    assert preferred.json()["total"] == 13
+
+
 async def test_unknown_restaurant_and_role(client):
     await register(client, "customer3@example.com", "customer")
     token = await login(client, "customer3@example.com")

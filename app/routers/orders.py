@@ -25,6 +25,13 @@ from app.services.order_state import is_actor_allowed
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 
+def first_present(body: dict, field_names: tuple[str, ...]) -> object | None:
+    for field_name in field_names:
+        if field_name in body:
+            return body[field_name]
+    return None
+
+
 def parse_location(body: dict) -> tuple[float | None, float | None]:
     location = body.get("delivery")
     if location is None:
@@ -116,7 +123,7 @@ async def create_order(
     if idempotency_key is not None and len(idempotency_key) > 255:
         raise AppError(422, "VALIDATION_ERROR", "Idempotency-Key exceeds 255 characters")
 
-    restaurant_id_text = body.get("restaurant_id")
+    restaurant_id_text = first_present(body, ("restaurant_id", "restaurantId"))
     try:
         restaurant_id = UUID(str(restaurant_id_text))
     except (TypeError, ValueError, AttributeError):
@@ -126,7 +133,8 @@ async def create_order(
         raise AppError(404, "RESTAURANT_NOT_FOUND", "Restaurant not found")
 
     items = normalize_items(body)
-    if not items and body.get("total") is None:
+    total_value = first_present(body, ("total", "amount", "order_total"))
+    if not items and total_value is None:
         raise AppError(422, "VALIDATION_ERROR", "Items or total must provide an order total")
     if items:
         if len(items) > 50:
@@ -138,9 +146,9 @@ async def create_order(
     else:
         item_total = None
 
-    if body.get("total") is not None:
+    if total_value is not None:
         try:
-            total = Decimal(str(body["total"]))
+            total = Decimal(str(total_value))
         except (InvalidOperation, TypeError):
             raise AppError(422, "VALIDATION_ERROR", "Total must be valid") from None
         if total < 0:
@@ -238,7 +246,7 @@ async def change_order_status(
     if order is None:
         raise AppError(404, "ORDER_NOT_FOUND", "Order not found")
 
-    requested = body.get("status")
+    requested = first_present(body, ("status", "new_status", "state"))
     if not isinstance(requested, str) or requested.upper() not in (
         "PLACED",
         "ACCEPTED",
