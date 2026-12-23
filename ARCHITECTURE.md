@@ -207,12 +207,14 @@ polite reply, never calls LLM), or admin-only `classify_delay`. Non-owned orders
   `get_rider_location`, `classify_delay_reason`, `get_eta`, `get_order_timeline`). The model
   supplies no arguments; order ID and caller authorization are enforced inside the tool layer.
 - **LLM client & grounding guard:** When `LLM_API_KEY` is set, `GroqLLMClient` calls the Groq
-  OpenAI-compatible chat completions API (`temperature=0`, `max_tokens=400`,
+  OpenAI-compatible chat completions API (`temperature=0`, `max_tokens=1024`,
   `LLM_TIMEOUT_SECONDS=8`, max 4 tool rounds). A grounding guard verifies that any status words
   (`PLACED`, `ACCEPTED`, `READY`,
   `PICKED_UP`, `DELIVERED`, `CANCELLED`) and ETA minutes in the model's answer match the tool
   facts. Any mismatch, error, timeout, or missing key falls back to the deterministic answer
   (`source: "fallback"`).
+- `LLM_MODEL` is required when `LLM_API_KEY` is configured; the code has no hardcoded model
+  default. The example environment file uses the Groq model `openai/gpt-oss-120b`.
 - **Delay classifier (`GET /api/admin/delays`):** Admin-only endpoint classifying orders across 9
   categories (`NOT_LATE`, `PAYMENT_PENDING`, `RESTAURANT_SLOW_TO_ACCEPT`, `RESTAURANT_PREP_SLOW`,
   `NO_RIDER_AVAILABLE`, `RIDER_SLOW_TO_ACCEPT`, `RIDER_SLOW_TO_PICKUP`, `DELIVERY_SLOWER_THAN_ETA`,
@@ -282,6 +284,13 @@ sequenceDiagram
     API->>DB: COMMIT
 ```
 
+The claim query considers due queued jobs and stale processing jobs, and orders candidates by
+`attempts ASC, run_at ASC`. This gives new jobs priority over old no-rider retry backlog while
+preserving `FOR UPDATE SKIP LOCKED` and stale-job recovery. A job with no candidate or no eligible
+rider is retried after 2, 4, 8, 16, then at most 30 seconds, based on the job's attempt count.
+The exhaustion check remains `attempts > DISPATCH_MAX_ATTEMPTS`, so the backoff changes
+retry timing but does not change the configured attempt limit.
+
 | Invariant | Enforcement |
 |---|---|
 | At most one pending offer per order | Partial unique index on `(order_id) WHERE status='PENDING'` |
@@ -311,6 +320,9 @@ accounting, then a hard conditional update at accept time.
 
 ### Bugs found by tests
 
+- Retry backlog could starve new orders: old no-rider jobs with many attempts were selected by
+  `run_at` before fresh jobs. The claim now orders by `attempts`, then `run_at`, so a new job is
+  claimed before older retry backlog.
 - A capacity refusal left an existing dispatch job scheduled at the offer's old expiry. The six-offer
   capacity race test exposed it; the recovery transaction now moves the active job's `run_at` to
   database `now()`.

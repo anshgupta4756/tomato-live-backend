@@ -20,6 +20,21 @@
 
 - P5 final audit (OpenAPI contract check, M1-M7 mapping, secrets check, final Docker smoke & simulation run).
 
+## Load test
+
+- Free-tier live run: 100 riders and 300 orders.
+- Assigned: 294/298.
+- Median time from READY to first offer: 13.4 seconds.
+- p95 time from READY to first offer: 22.3 seconds.
+- Zero double assignments.
+- 29 network errors.
+
+## Bugs found
+
+- Retry backlog: old no-rider jobs with many attempts could be selected before fresh orders.
+  Dispatch claims now order candidates by attempt count, then `run_at`, and no-rider jobs back off
+  for 2, 4, 8, 16, then at most 30 seconds.
+
 ## Decisions
 
 - Development uses an explicit dev JWT secret; production requires `JWT_SECRET` to be configured.

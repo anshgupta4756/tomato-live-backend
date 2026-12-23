@@ -1,6 +1,8 @@
 # tomato-live-backend
 Backend service for Tomato Live – real-time order dispatch and live tracking.
 
+Live deployment: https://tomato-live-backend-nw0w.onrender.com
+
 ## Prerequisites
 
 - Python 3.12 (3.11 acceptable)
@@ -26,6 +28,8 @@ $env:TEST_REDIS_URL="redis://localhost:6380/15"
 .\.venv\Scripts\python.exe -m pytest
 ruff check .
 ```
+
+The current suite contains 109 tests.
 
 Dispatch smoke flow (SSE tracking + support):
 
@@ -85,21 +89,32 @@ curl -N -H "Authorization: Bearer <TOKEN>" http://localhost:8000/api/orders/<ORD
 - `POST /api/support/ask`: answers `WHERE_IS_ORDER`, `WHY_LATE`, and `OTHER` intents (plus admin-only `classify_delay` ops intent). Returns `answer`, `order_id`, `status`, `rider_location`, `eta_seconds`, `tools_used`, `source` (`"llm"` or `"fallback"`), and optional `delay_classification`.
 - `GET /api/admin/delays`: admin-only endpoint returning `{"counts": {...}, "orders": [{"order_id", "reason", "evidence"}]}` across 9 delay categories (`NOT_LATE`, `PAYMENT_PENDING`, `RESTAURANT_SLOW_TO_ACCEPT`, `RESTAURANT_PREP_SLOW`, `NO_RIDER_AVAILABLE`, `RIDER_SLOW_TO_ACCEPT`, `RIDER_SLOW_TO_PICKUP`, `DELIVERY_SLOWER_THAN_ETA`, `CANCELLED`).
 - Environment variables:
-  - `LLM_API_KEY`: optional Groq API key. When unset, or on any LLM error/timeout/grounding-guard mismatch, the endpoint returns the deterministic fallback answer (`source: "fallback"`).
-  - `LLM_MODEL`: required when `LLM_API_KEY` is set. It selects the Groq model and has no hardcoded default.
+  - `LLM_API_KEY`: optional Groq API key. The provider is Groq's OpenAI-compatible chat-completions API. When unset, or on any LLM error/timeout/grounding-guard mismatch, the endpoint returns the deterministic fallback answer (`source: "fallback"`).
+  - `LLM_MODEL`: required when `LLM_API_KEY` is set. It selects the Groq model and has no hardcoded default; the example `.env.example` uses `openai/gpt-oss-120b`.
   - `LLM_TIMEOUT_SECONDS` (default `8`)
   - `DELAY_SLA_SECONDS` (default `2700`), `DELAY_PAYMENT_SECONDS` (`300`), `DELAY_ACCEPT_SECONDS` (`300`), `DELAY_PREP_SECONDS` (`900`), `DELAY_PICKUP_SECONDS` (`600`)
 - Note: The read-only tool names (`get_order_status`, `get_rider_location`, `classify_delay_reason`, `get_eta`, `get_order_timeline`) are defined in `TOOL_NAMES` in `app/services/support.py` and are our own choice.
 
 ## Test logins
 
+Demo admin account for evaluators:
+
+```bash
+curl -X POST https://tomato-live-backend-nw0w.onrender.com/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"anshgupta4756@gmail.com","password":"<YOUR_ADMIN_PASSWORD>"}'
+```
+
 If `ADMIN_EMAIL` and `ADMIN_PASSWORD` are configured in the environment, the app seeds an admin user on startup. Log in via:
 
 ```bash
-curl -X POST http://localhost:8000/api/auth/login \
+curl -X POST https://tomato-live-backend-nw0w.onrender.com/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"<ADMIN_EMAIL>","password":"<ADMIN_PASSWORD>"}'
+  -d '{"email":"<TEST_ADMIN_EMAIL>","password":"<TEST_ADMIN_PASSWORD>"}'
 ```
+
+Replace the two placeholders with test-only credentials. Do not put real passwords or
+production credentials in this repository or in documentation.
 
 When `ENABLE_EVAL_HOOKS=true`, you can mint test actors and 7-day JWTs via `/api/eval/actors`:
 
@@ -143,6 +158,10 @@ python scripts/sign_webhook.py <order-id> <amount> $env:PAYMENT_WEBHOOK_SECRET
 
 The script prints a command that posts to `http://localhost:8000/api/payments/webhook`.
 
-## AI usage log (owner fills this in)
+## AI usage log
 
-Placeholder.
+| Tool | Used for | How it was checked |
+| Claude (chat) | Planning, design, phase prompts, report review, debugging help | Test runs, smoke and load tests on the live app |
+| GitHub Copilot | Most code, tests and docs | Full test suite; missing race tests were caught and added |
+| Antigravity | Pool limits, AI support layer, rate limiting, simulator, docs | Test suite and live smoke test, which caught a support response mismatch |
+| Groq (in the app) | Writes support answers from tool results | Grounding guard with deterministic fallback |
