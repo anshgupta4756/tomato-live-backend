@@ -80,6 +80,9 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
             ),
             {"order_id": order_id},
         )
+        # Return the DB connection before the Redis lookup; a slow Redis call
+        # otherwise occupies a scarce PostgreSQL connection for every worker.
+        await db.commit()
         origin_lat = restaurant_lat if restaurant_lat is not None else order.delivery_lat
         origin_lng = restaurant_lng if restaurant_lng is not None else order.delivery_lng
         if origin_lat is None or origin_lng is None:
