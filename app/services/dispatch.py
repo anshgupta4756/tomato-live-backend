@@ -30,7 +30,7 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
                 SELECT id FROM dispatch_jobs
                 WHERE (status='QUEUED' AND run_at<=now())
                    OR (status='PROCESSING' AND locked_at < now() - make_interval(secs => :timeout))
-                ORDER BY run_at
+                ORDER BY attempts, run_at
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
@@ -80,9 +80,6 @@ async def process_one_job(now_hint: datetime | None = None) -> bool:
             ),
             {"order_id": order_id},
         )
-        # Return the DB connection before the Redis lookup; a slow Redis call
-        # otherwise occupies a scarce PostgreSQL connection for every worker.
-        await db.commit()
         origin_lat = restaurant_lat if restaurant_lat is not None else order.delivery_lat
         origin_lng = restaurant_lng if restaurant_lng is not None else order.delivery_lng
         if origin_lat is None or origin_lng is None:
@@ -203,13 +200,17 @@ async def reschedule_job(db, job_id, attempts, settings) -> None:
             .values(status="EXHAUSTED", locked_at=None)
         )
     else:
+        retry_seconds = min(
+            30,
+            settings.DISPATCH_RETRY_SECONDS * (2 ** min(attempts - 1, 4)),
+        )
         await db.execute(
             update(DispatchJob)
             .where(DispatchJob.id == job_id)
             .values(
                 status="QUEUED",
                 run_at=func.now()
-                + text(f"make_interval(secs => {settings.DISPATCH_RETRY_SECONDS})"),
+                + text(f"make_interval(secs => {retry_seconds})"),
                 locked_at=None,
             )
         )

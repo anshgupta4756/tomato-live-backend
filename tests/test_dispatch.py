@@ -443,6 +443,63 @@ async def test_worker_reschedules_without_riders_then_offers_after_ping(
     await assert_dispatch_invariants(db_session)
 
 
+async def test_no_rider_backoff_is_exponential_and_capped(db_session):
+    restaurant, customer, _ = await make_world(db_session)
+    order = await make_order(db_session, restaurant, customer, with_job=True)
+    await db_session.commit()
+
+    expected_delays = (2, 4, 8, 16, 30)
+    for expected_delay in expected_delays:
+        assert await process_one_job()
+        job = await db_session.scalar(
+            select(DispatchJob).where(DispatchJob.order_id == order.id)
+        )
+        await db_session.refresh(job)
+        database_now = await db_session.scalar(select(func.now()))
+        delay = job.run_at - database_now
+        assert timedelta(seconds=expected_delay - 1) <= delay
+        assert delay <= timedelta(seconds=expected_delay + 1)
+
+        await db_session.execute(
+            update(DispatchJob)
+            .where(DispatchJob.id == job.id)
+            .values(run_at=func.now())
+        )
+        await db_session.commit()
+
+
+async def test_new_job_is_claimed_before_many_old_no_rider_jobs(db_session):
+    restaurant, customer, _ = await make_world(db_session)
+    old_orders = [
+        await make_order(db_session, restaurant, customer, with_job=True)
+        for _ in range(20)
+    ]
+    await db_session.execute(
+        update(DispatchJob)
+        .where(DispatchJob.order_id.in_([order.id for order in old_orders]))
+        .values(attempts=10, run_at=func.now())
+    )
+    new_order = await make_order(db_session, restaurant, customer, with_job=True)
+    await db_session.commit()
+
+    assert await process_one_job()
+
+    new_job = await db_session.scalar(
+        select(DispatchJob).where(DispatchJob.order_id == new_order.id)
+    )
+    assert new_job.attempts == 1
+    assert new_job.status == "QUEUED"
+    old_jobs = (
+        await db_session.scalars(
+            select(DispatchJob).where(
+                DispatchJob.order_id.in_([order.id for order in old_orders])
+            )
+        )
+    ).all()
+    assert all(job.attempts == 10 for job in old_jobs)
+    assert all(job.status == "QUEUED" for job in old_jobs)
+
+
 async def test_worker_marks_cancelled_order_job_done_without_offer(db_session):
     restaurant, customer, _ = await make_world(db_session)
     order = await make_order(
