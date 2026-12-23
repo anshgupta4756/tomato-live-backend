@@ -6,8 +6,7 @@ import httpx
 
 from app.core.config import get_settings
 
-ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
-ANTHROPIC_VERSION = "2023-06-01"
+GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 MAX_TOOL_ROUNDS = 4
 
 
@@ -26,8 +25,8 @@ class LLMClient(Protocol):
     ) -> LLMResult: ...
 
 
-class AnthropicLLMClient:
-    """Calls the Anthropic Messages API with bounded tool-use rounds."""
+class GroqLLMClient:
+    """Calls Groq's OpenAI-compatible chat completions API."""
 
     def __init__(
         self,
@@ -39,6 +38,8 @@ class AnthropicLLMClient:
         settings = get_settings()
         self.api_key = api_key
         self.model = model or settings.LLM_MODEL
+        if not self.model:
+            raise ValueError("LLM_MODEL is required when LLM_API_KEY is configured")
         self.timeout_seconds = (
             timeout_seconds if timeout_seconds is not None else settings.LLM_TIMEOUT_SECONDS
         )
@@ -51,12 +52,14 @@ class AnthropicLLMClient:
         tools: list[dict[str, Any]],
         execute_tool: Callable[[str], Awaitable[dict[str, Any]]],
     ) -> LLMResult:
-        messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": question},
+        ]
         tools_used: list[str] = []
         headers = {
-            "x-api-key": self.api_key,
-            "anthropic-version": ANTHROPIC_VERSION,
-            "content-type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
         }
 
         async with httpx.AsyncClient(
@@ -66,46 +69,52 @@ class AnthropicLLMClient:
             for round_idx in range(MAX_TOOL_ROUNDS + 1):
                 payload = {
                     "model": self.model,
-                    "system": system,
-                    "temperature": 0,
-                    "max_tokens": 400,
-                    "tools": tools,
                     "messages": messages,
+                    "tools": tools,
+                    "tool_choice": "auto",
+                    "temperature": 0,
+                    "max_tokens": 1024,
                 }
-                response = await client.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
+                response = await client.post(
+                    GROQ_CHAT_COMPLETIONS_URL,
+                    headers=headers,
+                    json=payload,
+                )
                 response.raise_for_status()
                 data = response.json()
-                content = data.get("content") or []
+                message = data["choices"][0]["message"]
+                tool_calls = message.get("tool_calls") or []
 
-                tool_blocks = [
-                    block
-                    for block in content
-                    if isinstance(block, dict) and block.get("type") == "tool_use"
-                ]
-                if tool_blocks:
+                if tool_calls:
                     if round_idx >= MAX_TOOL_ROUNDS:
                         raise RuntimeError("Tool round limit exceeded")
-                    messages.append({"role": "assistant", "content": content})
-                    tool_results = []
-                    for block in tool_blocks:
-                        tool_name = str(block.get("name", ""))
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": message.get("content"),
+                            "tool_calls": tool_calls,
+                        }
+                    )
+                    for tool_call in tool_calls:
+                        function = tool_call["function"]
+                        tool_name = str(function["name"])
+                        arguments = json.loads(function["arguments"])
+                        if not isinstance(arguments, dict):
+                            raise RuntimeError("Tool arguments must be a JSON object")
                         tools_used.append(tool_name)
                         result = await execute_tool(tool_name)
-                        tool_results.append(
+                        messages.append(
                             {
-                                "type": "tool_result",
-                                "tool_use_id": block["id"],
+                                "role": "tool",
+                                "tool_call_id": tool_call["id"],
                                 "content": json.dumps(result, default=str),
                             }
                         )
-                    messages.append({"role": "user", "content": tool_results})
                     continue
 
-                text_parts = [
-                    str(block.get("text", ""))
-                    for block in content
-                    if isinstance(block, dict) and block.get("type") == "text"
-                ]
-                return {"text": "".join(text_parts).strip(), "tools_used": tools_used}
+                return {
+                    "text": str(message.get("content") or "").strip(),
+                    "tools_used": tools_used,
+                }
 
         raise RuntimeError("Tool round limit exceeded")

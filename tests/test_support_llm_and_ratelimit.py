@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import httpx
+import pytest
 from redis.exceptions import RedisError
 
 from app.core.config import Settings, get_settings
@@ -13,7 +14,7 @@ from app.models.order import Order
 from app.models.user import User
 from app.routers.support import get_llm_client
 from app.services import rate_limit
-from app.services.llm import AnthropicLLMClient
+from app.services.llm import GroqLLMClient
 from app.services.locations import record_ping
 from app.services.support import TOOL_NAMES, classify_order_delay
 
@@ -133,6 +134,26 @@ async def test_hallucinated_status_replaced_by_fallback(client, db_session):
     assert "DELIVERED" not in body["answer"]
 
 
+async def test_empty_llm_content_replaced_by_fallback(client, db_session):
+    order, customer, _ = await make_order(db_session, status="READY", assigned=False)
+
+    async def handler(system, question, tools, execute_tool):
+        return {"text": "", "tools_used": [TOOL_NAMES["get_order_status"]]}
+
+    app.dependency_overrides[get_llm_client] = lambda: FakeLLMClient(handler)
+    try:
+        response = await client.post(
+            "/api/support/ask",
+            headers=auth_headers(customer),
+            json={"order_id": str(order.id), "question": "Where is my order?"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "fallback"
+
+
 async def test_llm_error_timeout_and_missing_key_fallback(client, db_session, monkeypatch):
     order, customer, _ = await make_order(db_session, status="ACCEPTED", assigned=False)
 
@@ -240,26 +261,38 @@ async def test_prompt_injection_in_item_name_yields_true_status(client, db_sessi
     assert "READY" in body["answer"]
 
 
-async def test_tool_round_limit_enforced_by_anthropic_client(client, db_session):
+async def test_tool_round_limit_enforced_by_groq_client(client, db_session):
     order, customer, _ = await make_order(db_session, status="READY", assigned=False)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
-                "content": [
+                "choices": [
                     {
-                        "type": "tool_use",
-                        "id": "toolu_1",
-                        "name": TOOL_NAMES["get_order_status"],
-                        "input": {},
+                        "message": {
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_1",
+                                    "function": {
+                                        "name": TOOL_NAMES["get_order_status"],
+                                        "arguments": "{}",
+                                    },
+                                }
+                            ],
+                        }
                     }
                 ]
             },
         )
 
     transport = httpx.MockTransport(handler)
-    llm = AnthropicLLMClient(api_key="test-key", transport=transport)
+    llm = GroqLLMClient(
+        api_key="test-key",
+        model="test-model",
+        transport=transport,
+    )
     app.dependency_overrides[get_llm_client] = lambda: llm
     try:
         resp = await client.post(
@@ -272,6 +305,128 @@ async def test_tool_round_limit_enforced_by_anthropic_client(client, db_session)
 
     assert resp.status_code == 200
     assert resp.json()["source"] == "fallback"
+
+
+async def test_groq_client_request_shape_and_tool_result():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "call_1",
+                                        "function": {
+                                            "name": TOOL_NAMES["get_order_status"],
+                                            "arguments": "{}",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Your order is READY."}}]},
+        )
+
+    async def execute_tool(tool_name: str) -> dict:
+        assert tool_name == TOOL_NAMES["get_order_status"]
+        return {"status": "READY"}
+
+    llm = GroqLLMClient(
+        api_key="test-key",
+        model="test-model",
+        transport=httpx.MockTransport(handler),
+    )
+    result = await llm.run(
+        "system",
+        "Where is my order?",
+        [{"type": "function", "function": {"name": "get_order_status"}}],
+        execute_tool,
+    )
+
+    assert result == {
+        "text": "Your order is READY.",
+        "tools_used": [TOOL_NAMES["get_order_status"]],
+    }
+    assert str(requests[0].url) == "https://api.groq.com/openai/v1/chat/completions"
+    assert requests[0].headers["Authorization"] == "Bearer test-key"
+    first_payload = json.loads(requests[0].content)
+    assert first_payload["model"] == "test-model"
+    assert first_payload["messages"][0]["role"] == "system"
+    assert first_payload["tool_choice"] == "auto"
+    assert first_payload["temperature"] == 0
+    assert first_payload["max_tokens"] == 1024
+    second_payload = json.loads(requests[1].content)
+    assert second_payload["messages"][-1]["role"] == "tool"
+    assert second_payload["messages"][-1]["tool_call_id"] == "call_1"
+
+
+def test_groq_client_requires_model(monkeypatch):
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="LLM_MODEL is required"):
+            GroqLLMClient(api_key="test-key")
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_missing_model_starts_app_and_returns_fallback(client, db_session, monkeypatch):
+    order, customer, _ = await make_order(db_session, status="READY", assigned=False)
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    get_settings.cache_clear()
+    try:
+        response = await client.post(
+            "/api/support/ask",
+            headers=auth_headers(customer),
+            json={"order_id": str(order.id), "question": "Where is my order?"},
+        )
+        assert response.status_code == 200
+        assert response.json()["source"] == "fallback"
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("status_code", [401, 500])
+async def test_groq_http_errors_fallback(
+    status_code: int,
+    client,
+    db_session,
+):
+    order, customer, _ = await make_order(db_session, status="READY", assigned=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, json={"error": {"message": "bad request"}})
+
+    llm = GroqLLMClient(
+        api_key="invalid-key",
+        model="test-model",
+        transport=httpx.MockTransport(handler),
+    )
+    app.dependency_overrides[get_llm_client] = lambda: llm
+    try:
+        response = await client.post(
+            "/api/support/ask",
+            headers=auth_headers(customer),
+            json={"order_id": str(order.id), "question": "Where is my order?"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert response.status_code == 200
+    assert response.json()["source"] == "fallback"
 
 
 def test_delay_classifier_all_categories_and_boundaries():

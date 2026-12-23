@@ -206,9 +206,10 @@ polite reply, never calls LLM), or admin-only `classify_delay`. Non-owned orders
 - **Tools (`TOOL_NAMES`):** Five read-only, server-bound tools (`get_order_status`,
   `get_rider_location`, `classify_delay_reason`, `get_eta`, `get_order_timeline`). The model
   supplies no arguments; order ID and caller authorization are enforced inside the tool layer.
-- **LLM client & grounding guard:** When `LLM_API_KEY` is set, `AnthropicLLMClient` calls the
-  Anthropic Messages API (`temperature=0`, `max_tokens=400`, `LLM_TIMEOUT_SECONDS=8`, max 4 tool
-  rounds). A grounding guard verifies that any status words (`PLACED`, `ACCEPTED`, `READY`,
+- **LLM client & grounding guard:** When `LLM_API_KEY` is set, `GroqLLMClient` calls the Groq
+  OpenAI-compatible chat completions API (`temperature=0`, `max_tokens=400`,
+  `LLM_TIMEOUT_SECONDS=8`, max 4 tool rounds). A grounding guard verifies that any status words
+  (`PLACED`, `ACCEPTED`, `READY`,
   `PICKED_UP`, `DELIVERED`, `CANCELLED`) and ETA minutes in the model's answer match the tool
   facts. Any mismatch, error, timeout, or missing key falls back to the deterministic answer
   (`source: "fallback"`).

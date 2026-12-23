@@ -51,7 +51,7 @@ Options: `--riders` (default `100`), `--orders` (default `300`), `--duration` (d
 - Redis-backed rider location ingestion (`POST /api/riders/:id/location`), nearest-rider `GEOSEARCH`, and 60-second offline detection.
 - PostgreSQL dispatch queue, atomic rider offers (`GET /api/riders/:id/offers`, `POST /api/riders/:id/offers/:offerId/accept`), capacity guards, and worker recovery.
 - Live order tracking over SSE (`GET /api/orders/:id/track`) with haversine ETA updates.
-- Grounded AI support (`POST /api/support/ask`) with optional Anthropic Messages API integration, grounding guard, deterministic fallback, and admin delay classifier (`GET /api/admin/delays`).
+- Grounded AI support (`POST /api/support/ask`) with optional Groq OpenAI-compatible integration, grounding guard, deterministic fallback, and admin delay classifier (`GET /api/admin/delays`).
 - Redis fixed-window rate limiting on `/api/support/ask`, `/api/auth/login`, and `/api/auth/register` (deliberately excluded from dispatch endpoints).
 - Async load simulator (`scripts/simulate.py`) and end-to-end smoke script (`scripts/smoke_flow.py`).
 
@@ -82,11 +82,11 @@ curl -N -H "Authorization: Bearer <TOKEN>" http://localhost:8000/api/orders/<ORD
 
 ## AI support
 
-- `POST /api/support/ask`: answers `WHERE_IS_ORDER`, `WHY_LATE`, and `OTHER` intents (plus admin-only `classify_delay` ops intent). Returns `answer`, `order_id`, `status`, `rider_location`, `eta_seconds`, `tool_calls`, `tools_used`, `source` (`"llm"` or `"fallback"`), and optional `delay_classification`.
+- `POST /api/support/ask`: answers `WHERE_IS_ORDER`, `WHY_LATE`, and `OTHER` intents (plus admin-only `classify_delay` ops intent). Returns `answer`, `order_id`, `status`, `rider_location`, `eta_seconds`, `tools_used`, `source` (`"llm"` or `"fallback"`), and optional `delay_classification`.
 - `GET /api/admin/delays`: admin-only endpoint returning `{"counts": {...}, "orders": [{"order_id", "reason", "evidence"}]}` across 9 delay categories (`NOT_LATE`, `PAYMENT_PENDING`, `RESTAURANT_SLOW_TO_ACCEPT`, `RESTAURANT_PREP_SLOW`, `NO_RIDER_AVAILABLE`, `RIDER_SLOW_TO_ACCEPT`, `RIDER_SLOW_TO_PICKUP`, `DELIVERY_SLOWER_THAN_ETA`, `CANCELLED`).
 - Environment variables:
-  - `LLM_API_KEY`: optional Anthropic API key. When unset, or on any LLM error/timeout/grounding-guard mismatch, the endpoint returns the deterministic fallback answer (`source: "fallback"`).
-  - `LLM_MODEL` (default `claude-haiku-5-5`)
+  - `LLM_API_KEY`: optional Groq API key. When unset, or on any LLM error/timeout/grounding-guard mismatch, the endpoint returns the deterministic fallback answer (`source: "fallback"`).
+  - `LLM_MODEL`: required when `LLM_API_KEY` is set. It selects the Groq model and has no hardcoded default.
   - `LLM_TIMEOUT_SECONDS` (default `8`)
   - `DELAY_SLA_SECONDS` (default `2700`), `DELAY_PAYMENT_SECONDS` (`300`), `DELAY_ACCEPT_SECONDS` (`300`), `DELAY_PREP_SECONDS` (`900`), `DELAY_PICKUP_SECONDS` (`600`)
 - Note: The read-only tool names (`get_order_status`, `get_rider_location`, `classify_delay_reason`, `get_eta`, `get_order_timeline`) are defined in `TOOL_NAMES` in `app/services/support.py` and are our own choice.

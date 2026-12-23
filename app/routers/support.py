@@ -1,6 +1,7 @@
 import logging
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,7 +12,7 @@ from app.db.session import get_db
 from app.models.order import Order
 from app.models.user import User
 from app.services.eta import compute_eta
-from app.services.llm import AnthropicLLMClient, LLMClient
+from app.services.llm import GroqLLMClient, LLMClient
 from app.services.rate_limit import enforce_fixed_window_limit
 from app.services.support import (
     OTHER_INTENT_REPLY,
@@ -34,8 +35,13 @@ router = APIRouter(prefix="/api/support", tags=["support"])
 def get_llm_client() -> LLMClient | None:
     settings = get_settings()
     if not settings.LLM_API_KEY:
+        logger.warning("LLM_API_KEY is unset; using deterministic fallback")
         return None
-    return AnthropicLLMClient(api_key=settings.LLM_API_KEY)
+    try:
+        return GroqLLMClient(api_key=settings.LLM_API_KEY)
+    except ValueError:
+        logger.warning("LLM_MODEL is required; using deterministic fallback")
+        return None
 
 
 def _question_intent(question: str) -> str:
@@ -110,22 +116,15 @@ async def ask_support(
             "status": order.status,
             "rider_location": None,
             "eta_seconds": None,
-            "tool_calls": [],
             "tools_used": [],
             "source": "fallback",
         }
 
-    tool_calls: list[dict] = [
-        {"name": TOOL_NAMES["get_order_status"], "arguments": {"order_id": str(order.id)}}
-    ]
     tools_used: list[str] = [TOOL_NAMES["get_order_status"]]
     rider_location = None
     if order.rider_id is not None:
         rider_id = str(order.rider_id)
         rider_location = await get_rider_location_tool(rider_id)
-        tool_calls.append(
-            {"name": TOOL_NAMES["get_rider_location"], "arguments": {"rider_id": rider_id}}
-        )
         tools_used.append(TOOL_NAMES["get_rider_location"])
 
     rider_position = (
@@ -156,12 +155,6 @@ async def ask_support(
             accepted_offer_at=accepted_offer_at,
             eta_seconds=eta_seconds,
             settings=settings,
-        )
-        tool_calls.append(
-            {
-                "name": TOOL_NAMES["classify_delay_reason"],
-                "arguments": {"order_id": str(order.id), "status": order.status},
-            }
         )
         tools_used.append(TOOL_NAMES["classify_delay_reason"])
 
@@ -217,11 +210,20 @@ async def ask_support(
                 source = "llm"
                 llm_tools = llm_result.get("tools_used") or []
                 tools_used = list(dict.fromkeys(llm_tools))
-                tool_calls = [{"name": name, "arguments": {}} for name in tools_used]
             else:
                 logger.warning("LLM answer failed grounding guard for order %s", order.id)
-        except Exception:
-            logger.warning("LLM support call failed for order %s; using fallback", order.id)
+        except httpx.HTTPStatusError as exc:
+            logger.warning(
+                "LLM support call failed for order %s with status code %s; using fallback",
+                order.id,
+                exc.response.status_code,
+            )
+        except Exception as exc:
+            logger.warning(
+                "LLM support call failed for order %s with error type %s; using fallback",
+                order.id,
+                type(exc).__name__,
+            )
 
     response = {
         "answer": answer,
@@ -229,7 +231,6 @@ async def ask_support(
         "status": order.status,
         "rider_location": rider_location,
         "eta_seconds": eta_seconds,
-        "tool_calls": tool_calls,
         "tools_used": tools_used,
         "source": source,
     }

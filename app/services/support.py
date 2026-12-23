@@ -247,37 +247,53 @@ def build_tool_schemas() -> list[dict[str, Any]]:
     empty_schema = {"type": "object", "properties": {}, "additionalProperties": False}
     return [
         {
-            "name": TOOL_NAMES["get_order_status"],
-            "description": (
-                "Get the current status, payment status, items, and timestamps of the order."
-            ),
-            "input_schema": empty_schema,
+            "type": "function",
+            "function": {
+                "name": TOOL_NAMES["get_order_status"],
+                "description": (
+                    "Get the current status, payment status, items, and timestamps of the order."
+                ),
+                "parameters": empty_schema,
+            },
         },
         {
-            "name": TOOL_NAMES["get_rider_location"],
-            "description": (
-                "Get the assigned rider's latest GPS coordinates and timestamp, if available."
-            ),
-            "input_schema": empty_schema,
+            "type": "function",
+            "function": {
+                "name": TOOL_NAMES["get_rider_location"],
+                "description": (
+                    "Get the assigned rider's latest GPS coordinates and timestamp, if available."
+                ),
+                "parameters": empty_schema,
+            },
         },
         {
-            "name": TOOL_NAMES["get_eta"],
-            "description": (
-                "Get the estimated time of arrival in seconds and minutes for the order."
-            ),
-            "input_schema": empty_schema,
+            "type": "function",
+            "function": {
+                "name": TOOL_NAMES["get_eta"],
+                "description": (
+                    "Get the estimated time of arrival in seconds and minutes for the order."
+                ),
+                "parameters": empty_schema,
+            },
         },
         {
-            "name": TOOL_NAMES["get_order_timeline"],
-            "description": "Get the chronological status transition events for the order.",
-            "input_schema": empty_schema,
+            "type": "function",
+            "function": {
+                "name": TOOL_NAMES["get_order_timeline"],
+                "description": "Get the chronological status transition events for the order.",
+                "parameters": empty_schema,
+            },
         },
         {
-            "name": TOOL_NAMES["classify_delay_reason"],
-            "description": (
-                "Classify whether the order is late and identify the delay reason with evidence."
-            ),
-            "input_schema": empty_schema,
+            "type": "function",
+            "function": {
+                "name": TOOL_NAMES["classify_delay_reason"],
+                "description": (
+                    "Classify whether the order is late and identify the delay reason "
+                    "with evidence."
+                ),
+                "parameters": empty_schema,
+            },
         },
     ]
 

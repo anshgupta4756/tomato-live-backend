@@ -5,6 +5,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 
 import httpx
 
@@ -85,7 +86,10 @@ def main() -> None:
 
         order_response = client.post(
             "api/orders",
-            headers={"Authorization": f"Bearer {customer['token']}"},
+            headers={
+                "Authorization": f"Bearer {customer['token']}",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
             json={"restaurant_id": restaurant["id"], "total": 25.50},
         )
         print_step("create order", order_response)

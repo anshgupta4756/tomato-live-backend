@@ -12,7 +12,7 @@
 - Phase 4B: grounded `/api/support/ask` responses backed by order-status and rider-location tools.
 - Phase 4C: admin-only delay classification with evidence from current order and rider-location state.
 - P1: Free-tier hardening with `BlockingConnectionPool` (`REDIS_MAX_CONNECTIONS=30`, 5s timeout) and configurable Postgres pool (`DB_POOL_SIZE=10`, `DB_MAX_OVERFLOW=5`, `pool_pre_ping=True`).
-- P2: Anthropic `LLMClient` behind `LLM_API_KEY`, `TOOL_NAMES` constants (5 read-only server-bound tools), grounding guard, `OTHER` intent & privacy 404, 9-category SLA delay classifier, `GET /api/admin/delays`, and Redis fixed-window rate limiting on auth & support.
+- P2: Groq `LLMClient` behind `LLM_API_KEY`, `TOOL_NAMES` constants (5 read-only server-bound tools), grounding guard, `OTHER` intent & privacy 404, 9-category SLA delay classifier, `GET /api/admin/delays`, and Redis fixed-window rate limiting on auth & support.
 - P3: Async load simulator (`scripts/simulate.py`) verified with `--quick` (30 riders, 90 orders, 30s) against local Docker stack with zero violations.
 - P4: Updated `README.md`, `ARCHITECTURE.md`, and extended `scripts/smoke_flow.py` with SSE tracking and `/api/support/ask` assertions.
 

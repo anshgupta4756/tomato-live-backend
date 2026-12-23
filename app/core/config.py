@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str | None = None
     ADMIN_PASSWORD: str | None = None
     LLM_API_KEY: str | None = None
-    LLM_MODEL: str = "claude-haiku-5-5"
+    LLM_MODEL: str | None = None
     LLM_TIMEOUT_SECONDS: float = 8.0
     DELAY_SLA_SECONDS: int = 2700
     DELAY_PAYMENT_SECONDS: int = 300

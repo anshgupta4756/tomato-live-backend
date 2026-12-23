@@ -61,7 +61,7 @@ async def test_where_answer_uses_real_order_and_rider_tools(client, db_session):
     assert body["rider_location"]["lng"] == pytest.approx(0.005, abs=1e-5)
     assert isinstance(body["eta_seconds"], int)
     assert "READY" in body["answer"]
-    assert [tool["name"] for tool in body["tool_calls"]] == [
+    assert body["tools_used"] == [
         "get_order_status",
         "get_rider_location",
     ]
@@ -83,7 +83,7 @@ async def test_late_answer_does_not_invent_deadline_or_delay(client, db_session)
     assert body["rider_location"] is None
     assert body["eta_seconds"] is None
     assert "can't confirm whether it is late" in body["answer"]
-    assert [tool["name"] for tool in body["tool_calls"]] == [
+    assert body["tools_used"] == [
         "get_order_status",
         "classify_delay_reason",
     ]
@@ -161,7 +161,7 @@ async def test_ops_classify_delay_uses_order_evidence_and_requires_admin(
     assert body["delay_classification"]["late"] is False
     assert body["delay_classification"]["evidence"]["status"] == "READY"
     assert body["status"] == "READY"
-    assert body["tool_calls"][-1]["name"] == "classify_delay_reason"
+    assert body["tools_used"][-1] == "classify_delay_reason"
     assert denied.status_code == 403
 
 
