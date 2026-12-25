@@ -29,7 +29,7 @@ $env:TEST_REDIS_URL="redis://localhost:6380/15"
 ruff check .
 ```
 
-The current suite contains 109 tests.
+The current suite contains 111 tests.
 
 Dispatch smoke flow (SSE tracking + support):
 
@@ -46,6 +46,14 @@ python scripts/simulate.py http://localhost:8000 --quick
 ```
 
 Options: `--riders` (default `100`), `--orders` (default `300`), `--duration` (default `100`), `--quick` (`30` riders, `90` orders, `30` seconds). The script verifies zero double assignments, zero capacity violations, and `<= 1%` failed requests.
+
+## Request field aliases
+
+The API accepts these request field aliases:
+
+- `POST /api/orders`: `restaurant_id` or `restaurantId`; `total`, `amount`, or `order_total`; items with `price` or `unit_price` and `quantity` or `qty`; delivery location in `delivery`, `delivery_location`, or `location`, with `lat`/`lng` or `latitude`/`longitude`.
+- `POST /api/orders/:id/status`: `status`, `new_status`, or `state`.
+- `POST /api/riders/:id/location`: `lat`/`lng` or `latitude`/`longitude`.
 
 ## Feature status
 

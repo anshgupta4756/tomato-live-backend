@@ -15,6 +15,7 @@
 - P2: Groq `LLMClient` behind `LLM_API_KEY`, `TOOL_NAMES` constants (5 read-only server-bound tools), grounding guard, `OTHER` intent & privacy 404, 9-category SLA delay classifier, `GET /api/admin/delays`, and Redis fixed-window rate limiting on auth & support.
 - P3: Async load simulator (`scripts/simulate.py`) verified with `--quick` (30 riders, 90 orders, 30s) against local Docker stack with zero violations.
 - P4: Updated `README.md`, `ARCHITECTURE.md`, and extended `scripts/smoke_flow.py` with SSE tracking and `/api/support/ask` assertions.
+- Test count: 111 collected tests.
 
 ## Next
 
